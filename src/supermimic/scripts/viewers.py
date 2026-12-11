@@ -25,6 +25,8 @@ from supermimic.tasks.task_spec import (
   DiscreteGoalSpec,
   TaskSpec,
   build_actor_obs_td,
+  speed_bearing_to_twist,
+  yaw_from_quat,
 )
 
 
@@ -44,6 +46,7 @@ class SuperMimicViewerMixin:
     sim_context: SimContext,
     task_specs: list[TaskSpec],
     initial_task: str = "motion",
+    command_mode: str = "twist",
   ) -> None:
     self.dynamics = dynamics
     self.representation = representation
@@ -53,6 +56,10 @@ class SuperMimicViewerMixin:
 
     self.task_specs: dict[str, TaskSpec] = {ts.name: ts for ts in task_specs}
     self.set_task(initial_task)
+    self.command_mode = command_mode  # "twist" | "azimuth"
+    self._azimuth_speed = 0.5
+    self._azimuth_bearing = 0.0
+    self._heading_control_stiffness = 0.5
     device = next(self.policy.parameters()).device
     self._raw_goal_state: dict[str, torch.Tensor] = {
       name: torch.zeros(1, ts.raw_goal_dim, device=device)
@@ -148,6 +155,32 @@ class SuperMimicViewerMixin:
       raw = raw.expand(aux_state.shape[0], -1)
     else:
       raw = self._raw_goal_state[self.current_task].expand(aux_state.shape[0], -1)
+      if (
+        self.current_task == "velocity"
+        and self.command_mode == "azimuth"
+        and not self._replay_mode.get(self.current_task, False)
+      ):
+        yaw = yaw_from_quat(aux_state[:, 3:7])
+        speed = torch.full(
+          (aux_state.shape[0],), self._azimuth_speed, device=aux_state.device
+        )
+        bearing = torch.full(
+          (aux_state.shape[0],), self._azimuth_bearing, device=aux_state.device
+        )
+        ranges = None
+        for spec in ts.goal_specs:
+          if getattr(spec, "name", "").startswith("Ang Vel Z"):
+            ranges = (spec.min, spec.max)
+            break
+        raw = speed_bearing_to_twist(
+          speed,
+          bearing,
+          yaw,
+          heading_control_stiffness=self._heading_control_stiffness,
+          ang_vel_z_range=ranges or (-3.14, 3.14),
+        )
+        # Keep raw-goal buffer in sync so twist sliders reflect the command.
+        self._raw_goal_state[self.current_task] = raw[:1].detach().clone()
     return ts.build_inference_goal_obs(raw)
 
   def setup_wm_visualizer(
@@ -346,6 +379,7 @@ class SuperMimicNativeViewer(SuperMimicViewerMixin, NativeMujocoViewer):
     sim_context: SimContext,
     task_specs: list[TaskSpec],
     initial_task: str = "motion",
+    command_mode: str = "azimuth",
     **kwargs,
   ):
     super().__init__(env, actor, **kwargs)
@@ -356,6 +390,7 @@ class SuperMimicNativeViewer(SuperMimicViewerMixin, NativeMujocoViewer):
       sim_context,
       task_specs,
       initial_task,
+      command_mode=command_mode,
     )
     self.setup_wm_visualizer(wm_vis_model)
 
@@ -377,6 +412,7 @@ class SuperMimicViserViewer(SuperMimicViewerMixin, ViserPlayViewer):
     sim_context: SimContext,
     task_specs: list[TaskSpec],
     initial_task: str = "motion",
+    command_mode: str = "azimuth",
     **kwargs,
   ):
     super().__init__(env, actor, **kwargs)
@@ -387,6 +423,7 @@ class SuperMimicViserViewer(SuperMimicViewerMixin, ViserPlayViewer):
       sim_context,
       task_specs,
       initial_task,
+      command_mode=command_mode,
     )
     self.setup_wm_visualizer(wm_vis_model, update_every_n_frames=2)
     self.motion_names = motion_names
@@ -427,6 +464,42 @@ class SuperMimicViserViewer(SuperMimicViewerMixin, ViserPlayViewer):
           def _(_ev, _name=task_name, _ctrl=replay_box) -> None:
             self._replay_mode[_name] = bool(_ctrl.value)
 
+        if task_name == "velocity":
+          mode = self._server.gui.add_dropdown(
+            "Command Mode",
+            options=("azimuth", "twist"),
+            initial_value=self.command_mode
+            if self.command_mode in ("azimuth", "twist")
+            else "azimuth",
+          )
+
+          @mode.on_update
+          def _(_ev, _ctrl=mode) -> None:
+            self.command_mode = str(_ctrl.value)
+
+          speed = self._server.gui.add_slider(
+            "Speed (m/s)",
+            min=0.0,
+            max=1.5,
+            step=0.05,
+            initial_value=self._azimuth_speed,
+          )
+          bearing = self._server.gui.add_slider(
+            "Bearing (rad)",
+            min=-3.14,
+            max=3.14,
+            step=0.05,
+            initial_value=self._azimuth_bearing,
+          )
+
+          @speed.on_update
+          def _(_ev, _ctrl=speed) -> None:
+            self._azimuth_speed = float(_ctrl.value)
+
+          @bearing.on_update
+          def _(_ev, _ctrl=bearing) -> None:
+            self._azimuth_bearing = float(_ctrl.value)
+
         for i, spec in enumerate(ts.goal_specs):
           if isinstance(spec, DiscreteGoalSpec):
             options = tuple(f"{c:g}" for c in spec.choices)
@@ -445,6 +518,7 @@ class SuperMimicViserViewer(SuperMimicViewerMixin, ViserPlayViewer):
 
           @widget.on_update
           def _(_ev, _name=task_name, _idx=i, _ctrl=widget) -> None:
+            self.command_mode = "twist"
             self.set_raw_goal(_name, _idx, float(_ctrl.value))
 
           self.set_raw_goal(task_name, i, float(spec.default))

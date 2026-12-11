@@ -14,10 +14,45 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import torch
-from mjlab.utils.lab_api.math import quat_apply_inverse
+from mjlab.utils.lab_api.math import quat_apply, quat_apply_inverse, wrap_to_pi
 from tensordict import TensorDict
 
 from supermimic.representations import actor_goal_dim
+
+
+def yaw_from_quat(quat: torch.Tensor) -> torch.Tensor:
+  """Planar heading (rad) from root quaternion ``(w, x, y, z)``."""
+  forward = quat_apply(
+    quat,
+    torch.tensor([1.0, 0.0, 0.0], device=quat.device, dtype=quat.dtype).expand(
+      quat.shape[0], 3
+    ),
+  )
+  return torch.atan2(forward[:, 1], forward[:, 0])
+
+
+def speed_bearing_to_twist(
+  speed: torch.Tensor,
+  bearing: torch.Tensor,
+  robot_yaw: torch.Tensor,
+  *,
+  heading_control_stiffness: float = 0.5,
+  ang_vel_z_range: tuple[float, float] = (-3.14, 3.14),
+) -> torch.Tensor:
+  """Map world azimuth command to body-frame twist ``[vx, vy, wz]``.
+
+  Walks forward at ``speed`` while yaw-rate-correcting toward ``bearing``
+  (same outer loop as mjlab ``UniformVelocityCommand`` heading mode).
+  """
+  heading_error = wrap_to_pi(bearing - robot_yaw)
+  wz = torch.clamp(
+    heading_control_stiffness * heading_error,
+    min=ang_vel_z_range[0],
+    max=ang_vel_z_range[1],
+  )
+  zeros = torch.zeros_like(speed)
+  return torch.stack([speed, zeros, wz], dim=-1)
+
 
 if TYPE_CHECKING:
   from mjlab.tasks.tracking.mdp.commands import MotionLoader

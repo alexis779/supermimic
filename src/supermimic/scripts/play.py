@@ -25,18 +25,23 @@ from supermimic.scripts.viewers import (
   SuperMimicViserViewer,
   create_wm_vis_model,
 )
-from supermimic.utils.wandb_artifacts import (
-  download_artifact_cached,
+from supermimic.utils.hf_artifacts import (
+  download_hf_motions,
   download_model_dir,
+  load_run_config,
 )
 
 
 @dataclass
 class PlayConfig:
-  wandb_path: str
+  hf_model: str = "alexis779/supermimic-g1-velocity-azimuth"
+  """HF Hub model repo containing actor.pt / world_model.pt / run_config.json."""
+  hf_dataset: str | None = "alexis779/supermimic-motions"
   motion_file: str | None = None
   initial_task: Literal["motion", "velocity"] = "motion"
   """Task selected when the viewer opens. Switch live via the GUI dropdown."""
+  command_mode: Literal["twist", "azimuth"] = "azimuth"
+  """Velocity command UI mode when ``initial_task`` is velocity."""
   device: str | None = None
   num_steps_rollout: int = 1000000
   viewer: Literal["auto", "native", "viser"] = "viser"
@@ -51,14 +56,12 @@ def play(task_id: str, cfg: PlayConfig) -> None:
   env_cfg.scene.num_envs = 1
   env_cfg.observations["actor"].enable_corruption = True
 
-  import wandb
-
-  print(f"[INFO] Connecting to WandB run: {cfg.wandb_path}")
-  run = wandb.Api().run(cfg.wandb_path)
-  runner_cfg = load_runner_cfg(run.config)
+  print(f"[INFO] Loading HF model: {cfg.hf_model}")
+  model_dir = download_model_dir(cfg.hf_model)
+  run_config = load_run_config(model_dir)
+  runner_cfg = load_runner_cfg(run_config)
   check_representation_matches(task_id, runner_cfg.representation)
 
-  motion_artifacts = [a for a in run.used_artifacts() if a.type == "motions"]
   command_term = env_cfg.commands["motion"]
   assert isinstance(command_term, MotionCommandCfg)
   motion_names: list[str] = []
@@ -73,16 +76,17 @@ def play(task_id: str, cfg: PlayConfig) -> None:
     command_term.motion_file = files
     motion_names = [Path(f).stem for f in files]
     print(f"[INFO] Using {len(files)} local motion(s)")
-  elif motion_artifacts:
-    motion_files = []
-    for artifact in motion_artifacts:
-      print(f"[INFO] Found linked motion artifact: {artifact.name}")
-      motion_files.append(str(download_artifact_cached(artifact) / "motion.npz"))
-    command_term.motion_file = (
-      motion_files if len(motion_files) > 1 else motion_files[0]
+  else:
+    dataset = cfg.hf_dataset or run_config.get("hf_dataset")
+    motion = download_hf_motions(dataset)
+    if motion is None:
+      raise ValueError("Provide --motion-file or --hf-dataset with motion.npz")
+    command_term.motion_file = motion
+    motion_names = (
+      [Path(p).stem for p in motion]
+      if isinstance(motion, list)
+      else [Path(motion).stem]
     )
-    motion_names = [a.name.split(":")[0] for a in motion_artifacts]
-    print(f"[INFO] Loaded {len(motion_files)} motion(s)")
 
   env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg=env_cfg, device=device))
 
@@ -90,7 +94,6 @@ def play(task_id: str, cfg: PlayConfig) -> None:
   representation = wm.representation
   dynamics = wm.dynamics
 
-  model_dir = download_model_dir(run)
   wm.load_bundle(torch.load(model_dir / "world_model.pt", map_location=device))
   dynamics.eval()
 
@@ -131,6 +134,7 @@ def play(task_id: str, cfg: PlayConfig) -> None:
       sim_context=wm.sim_context,
       task_specs=actor.task_specs,
       initial_task=cfg.initial_task,
+      command_mode=cfg.command_mode,
     ).run()
 
   env.close()
