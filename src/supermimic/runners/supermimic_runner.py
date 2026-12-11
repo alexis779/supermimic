@@ -419,9 +419,20 @@ class SuperMimicRunner:
 
   def _init_policy(self) -> None:
     actor = build_actor(self.cfg, self._wm, self.device)
+    # Slot mix may zero out a task (e.g. motion=0, velocity=1), but WorldModelEnv
+    # still needs the full ordered task list with motion first for reference goals
+    # / latent-BC targets. Routing is controlled only by actor.slot_mix.
+    self._all_task_specs = list(actor.task_specs)
     self._active_task_specs = [
-      ts for ts in actor.task_specs if self.cfg.slot_mix.get(ts.name, 0.0) > 0.0
+      ts for ts in self._all_task_specs if self.cfg.slot_mix.get(ts.name, 0.0) > 0.0
     ]
+    if not self._active_task_specs:
+      raise ValueError(
+        f"slot_mix leaves no active tasks: {self.cfg.slot_mix}; at least one "
+        "fraction must be > 0"
+      )
+    if self._all_task_specs[0].name != "motion":
+      raise ValueError("actor.task_specs[0] must be the motion task")
 
     print("[INFO] Sim slot ranges:")
     for ts, (lo, hi) in zip(
@@ -445,7 +456,7 @@ class SuperMimicRunner:
       dynamics=self._dynamics,
       representation=self._representation,
       env=self.env,
-      task_specs=self._active_task_specs,
+      task_specs=self._all_task_specs,
       history_length=self.cfg.history_length,
       termination_softness=self.cfg.termination_softness,
     )
@@ -480,9 +491,11 @@ class SuperMimicRunner:
       sim_actor_obs=sim_actor_obs if proprio else None,
       noisy=proprio,
     )
+    # Emit goals for every task (including zero-mix slots) so latent-BC can
+    # still read the motion/anchor goal when velocity owns the full batch.
     goals = {
       ts.name: ts.extract_training_goal(self.motion, motion_times, aux_state)
-      for ts in self._active_task_specs
+      for ts in self._all_task_specs
     }
     return build_actor_obs_td(goals, self._collection_history(sensor))
 
