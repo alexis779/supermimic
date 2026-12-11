@@ -30,11 +30,12 @@ SLOT_MIX_ARGS='--runner.slot-mix.motion 0.5 --runner.slot-mix.velocity 0.5'
 if [[ "$MODE" == "smoke" ]]; then
   FLAVOR="${HF_FLAVOR:-a10g-small}"
   TIMEOUT="${HF_TIMEOUT:-45m}"
-  TRAIN_ARGS="--num-envs 64 --runner.max-iterations 20 --runner.save-interval 10 --runner.log-interval 1 ${SLOT_MIX_ARGS}"
+  TRAIN_ARGS="--num-envs 256 --runner.max-iterations 50 --runner.save-interval 25 --runner.log-interval 1 --runner.wm.batch-size 128 --runner.wm.num-batches 2 --runner.wm.horizon 8 --runner.policy.batch-size 128 --runner.policy.num-batches 1 --runner.policy.horizon 16 ${SLOT_MIX_ARGS}"
 else
   FLAVOR="${HF_FLAVOR:-a100-large}"
-  TIMEOUT="${HF_TIMEOUT:-12h}"
-  TRAIN_ARGS="--num-envs ${NUM_ENVS:-4096} --runner.max-iterations ${MAX_ITERS:-1000000} ${SLOT_MIX_ARGS}"
+  TIMEOUT="${HF_TIMEOUT:-6h}"
+  # Leaner than paper-scale so Jobs finish with real loss curves in a few hours.
+  TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations ${MAX_ITERS:-2000} --runner.log-interval ${LOG_INTERVAL:-5} --runner.save-interval ${SAVE_INTERVAL:-100} --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS}"
 fi
 
 STAGE="${TMPDIR:-/tmp}/supermimic_hf_job_ws"
@@ -72,6 +73,7 @@ uv run hf jobs run --flavor "$FLAVOR" --timeout "$TIMEOUT" \
     export PATH=\"\$HOME/.local/bin:\$PATH\"
     export MUJOCO_GL=egl
     export PYOPENGL_PLATFORM=egl
+    export TORCHDYNAMO_DISABLE=1
     cp -a /code /tmp/ws
     cd /tmp/ws/supermimic
     uv python install 3.13
