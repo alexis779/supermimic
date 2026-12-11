@@ -57,11 +57,17 @@ else
   exit 1
 fi
 
+DETACH_ARGS=()
+if [[ "${HF_DETACH:-1}" == "1" && "$MODE" != "smoke" ]]; then
+  DETACH_ARGS+=(--detach)
+fi
+
 echo "[INFO] Submitting HF Job mode=$MODE flavor=$FLAVOR timeout=$TIMEOUT"
 uv run hf jobs run --flavor "$FLAVOR" --timeout "$TIMEOUT" \
   --name "supermimic-g1-velocity-${MODE}" \
   -s HF_TOKEN \
   -v "$STAGE:/code:ro" \
+  "${DETACH_ARGS[@]}" \
   "$IMAGE" -- \
   bash -lc "
     set -euo pipefail

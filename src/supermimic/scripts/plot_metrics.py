@@ -35,16 +35,18 @@ def main() -> None:
   import matplotlib.pyplot as plt
 
   steps = [r.get("step", i) for i, r in enumerate(rows)]
-  # Prefer common SuperMimic loss keys; fall back to anything containing 'loss'.
-  loss_keys = [
-    k
-    for k in rows[0]
-    if k in {"state", "value_function", "bc_loss"} or "loss" in k.lower()
-  ]
+  preferred = ["Loss/state", "Policy/bc_loss", "Policy/value_function", "state", "bc_loss", "value_function"]
+  available = set()
+  for r in rows:
+    available.update(r.keys())
+  loss_keys = [k for k in preferred if k in available]
   if not loss_keys:
+    loss_keys = sorted(k for k in available if "loss" in k.lower())
+  if not loss_keys:
+    sample = next((r for r in rows if len(r) > 2), rows[0])
     loss_keys = [
       k
-      for k, v in rows[0].items()
+      for k, v in sample.items()
       if k not in {"step"} and isinstance(v, (int, float)) and not str(k).startswith("Perf/")
     ][:3]
 
