@@ -50,7 +50,8 @@ case "$MODE" in
     ;;
   walk)
     FLAVOR="${HF_FLAVOR:-a100-large}"
-    TIMEOUT="${HF_TIMEOUT:-8h}"
+    # Multi-clip walk packs iterate ~5–6s on a100-large; 5k needs headroom past 8h.
+    TIMEOUT="${HF_TIMEOUT:-14h}"
     SLOT_MIX_ARGS='--runner.slot-mix.motion 0.0 --runner.slot-mix.velocity 1.0'
     MOTION_SRC="data/bones_walk"
     RUN_NAME="g1-velocity-bones-walk"
