@@ -70,7 +70,7 @@ case "$MODE" in
     WARMSTART="${HF_WARMSTART_MODEL:-alexis779/supermimic-g1-velocity-bones-walk}"
     JOB_NAME="supermimic-g1-bones-walk-upright"
     # Use literals (not ${MAX_ITERS:-...}) so a leftover export cannot inflate the run.
-    TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations 2000 --runner.log-interval 5 --runner.save-interval 100 --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS} --runner.hf-warmstart-model ${WARMSTART} --runner.hf-warmstart-policy"
+    TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations 2000 --runner.log-interval 5 --runner.save-interval 100 --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS} --runner.hf-warmstart-model ${WARMSTART} --runner.hf-warmstart-policy True"
     ;;
   full)
     FLAVOR="${HF_FLAVOR:-a100-large}"
