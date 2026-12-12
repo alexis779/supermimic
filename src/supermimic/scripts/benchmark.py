@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 
 import torch
 import tyro
-import wandb
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.tasks.registry import load_env_cfg
@@ -18,15 +17,17 @@ from supermimic.representations import extract_actor_goal
 from supermimic.runners.run_config import check_representation_matches, load_runner_cfg
 from supermimic.runners.supermimic_runner import build_actor, build_world_model
 from supermimic.tasks.task_spec import build_actor_obs_td
-from supermimic.utils.wandb_artifacts import (
-  download_artifact_cached,
+from supermimic.utils.hf_artifacts import (
+  download_hf_motions,
   download_model_dir,
+  load_run_config,
 )
 
 
 @dataclass
 class BenchmarkConfig:
-  wandb_path: str
+  hf_model: str = "alexis779/supermimic-g1-velocity-azimuth"
+  hf_dataset: str | None = "alexis779/supermimic-motions"
   task_id: str = "SuperMimic-GenCoord-G1"
   device: str | None = None
 
@@ -44,12 +45,11 @@ def benchmark(cfg: BenchmarkConfig) -> None:
   device = cfg.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
   print(f"Using device: {device}")
 
-  print(f"[INFO] Connecting to WandB run: {cfg.wandb_path}")
-  run = wandb.Api().run(cfg.wandb_path)
-  runner_cfg = load_runner_cfg(run.config)
+  print(f"[INFO] Loading HF model: {cfg.hf_model}")
+  model_dir = download_model_dir(cfg.hf_model)
+  run_config = load_run_config(model_dir)
+  runner_cfg = load_runner_cfg(run_config)
   check_representation_matches(cfg.task_id, runner_cfg.representation)
-
-  model_dir = download_model_dir(run)
   bundle = torch.load(model_dir / "world_model.pt", map_location=device)
   policy_state_dict = (
     torch.load(model_dir / "actor.pt", map_location=device) if cfg.use_policy else None
@@ -57,11 +57,7 @@ def benchmark(cfg: BenchmarkConfig) -> None:
 
   results = []
 
-  # Resolve the run's linked motion clip once; reused for every num_envs.
-  motion_file_path = None
-  motion_artifact = next((a for a in run.used_artifacts() if a.type == "motions"), None)
-  if motion_artifact:
-    motion_file_path = str(download_artifact_cached(motion_artifact) / "motion.npz")
+  motion_file_path = download_hf_motions(cfg.hf_dataset)
 
   for n_envs in cfg.num_envs_list:
     print(f"\n{'=' * 40}")

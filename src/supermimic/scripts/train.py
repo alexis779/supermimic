@@ -27,7 +27,8 @@ class TrainConfig:
   # Experiment & Environment
   num_envs: int = 4096
   device: str | None = None
-  registry_name: str | None = "supermimic/wandb-registry-motions/lafan_run1_subject5"
+  hf_dataset: str | None = "alexis779/supermimic-motions"
+  """HF dataset id (or comma-separated ``repo:file`` specs) for motion.npz."""
   motion_file: str | None = None
 
   @staticmethod
@@ -66,10 +67,10 @@ def main() -> None:
       ]
     else:
       args.env.commands["motion"].motion_file = os.path.expanduser(args.motion_file)
-    args.registry_name = None  # avoid linking a stale registry artifact for lineage
+    args.hf_dataset = None
     print(f"[INFO] Using local motion file: {args.motion_file}")
   else:
-    motion_file = download_registry_motions(args.registry_name)
+    motion_file = download_registry_motions(args.hf_dataset)
     if motion_file is not None:
       args.env.commands["motion"].motion_file = motion_file
 
@@ -89,7 +90,7 @@ def main() -> None:
     env=env,
     cfg=args.runner,
     task_id=chosen_task,
-    registry_name=args.registry_name,
+    hf_dataset=args.hf_dataset,
     device=device,
   )
 

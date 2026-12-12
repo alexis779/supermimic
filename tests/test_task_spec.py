@@ -11,6 +11,8 @@ from supermimic.tasks.task_spec import (
   TasksCfg,
   make_velocity_task,
   resolve_task_specs,
+  speed_bearing_to_twist,
+  yaw_from_quat,
 )
 from tests.conftest import identity_aux
 
@@ -165,3 +167,32 @@ class TestResolveTaskSpecs:
     assert specs[0].goal_dim == 57
     assert specs[1].goal_dim == 3
     assert specs[1].raw_goal_dim == 3
+
+
+class TestAzimuthTwist:
+  def test_zero_error_gives_zero_yaw_rate(self):
+    speed = torch.tensor([0.8])
+    bearing = torch.tensor([0.0])
+    yaw = torch.tensor([0.0])
+    twist = speed_bearing_to_twist(speed, bearing, yaw, heading_control_stiffness=0.5)
+    assert twist.shape == (1, 3)
+    assert torch.allclose(twist[0], torch.tensor([0.8, 0.0, 0.0]), atol=1e-5)
+
+  def test_heading_error_produces_clamped_yaw_rate(self):
+    speed = torch.tensor([1.0])
+    bearing = torch.tensor([math.pi])
+    yaw = torch.tensor([0.0])
+    twist = speed_bearing_to_twist(
+      speed,
+      bearing,
+      yaw,
+      heading_control_stiffness=0.5,
+      ang_vel_z_range=(-0.5, 0.5),
+    )
+    # wrap(pi - 0)=pi; 0.5*pi > 0.5 so clamps to 0.5
+    assert torch.allclose(twist[0], torch.tensor([1.0, 0.0, 0.5]), atol=1e-5)
+
+  def test_yaw_from_identity_quat(self):
+    quat = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
+    yaw = yaw_from_quat(quat)
+    assert torch.allclose(yaw, torch.tensor([0.0]), atol=1e-5)

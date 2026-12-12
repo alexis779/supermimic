@@ -21,6 +21,20 @@ git clone git@github.com:HybridRobotics/mjlab_research.git
 cd supermimic
 ```
 
+Motions and checkpoints use **Hugging Face Hub** (`HF_TOKEN`). Publish a starter motion dataset once:
+
+```bash
+uv run src/supermimic/scripts/bootstrap_hf_motions.py --repo-id alexis779/supermimic-motions
+```
+
+For walk-only training from gated [BONES-SEED](https://huggingface.co/datasets/bones-studio/seed) (requires dataset access on the token):
+
+```bash
+uv run src/supermimic/scripts/bootstrap_bones_walk_motions.py --download-tar --local-only
+# optional: omit --local-only to publish alexis779/supermimic-motions-bones-walk
+./scripts/hf_jobs_train.sh walk          # velocity-only, a100-large
+```
+
 ## Usage
 
 Available task IDs:
@@ -28,18 +42,39 @@ Available task IDs:
 - `SuperMimic-GenCoord-G1` — generalized coordinates representation
 - `SuperMimic-MaxCoord-G1` — maximal coordinates representation
 
-Train a world model and policy:
+Train a world model and policy (velocity slot enabled example):
 
 ```bash
 CUDA_VISIBLE_DEVICES=<GPU_ID> uv run src/supermimic/scripts/train.py \
-  <TASK_ID> --runner.run_name <description>
+  SuperMimic-GenCoord-G1 \
+  --runner.run_name g1-velocity-azimuth \
+  --runner.slot-mix '{"motion": 0.5, "velocity": 0.5}' \
+  --hf-dataset alexis779/supermimic-motions \
+  --runner.hf-model-repo alexis779/supermimic-g1-velocity-azimuth
 ```
 
-Play back a trained model:
+Or launch on Hugging Face Jobs:
+
+```bash
+export HF_TOKEN=...
+./scripts/hf_jobs_train.sh smoke   # a10g-small
+./scripts/hf_jobs_train.sh full    # a100-large
+```
+
+Play back a trained model (azimuth Speed/Bearing UI by default):
 
 ```bash
 uv run src/supermimic/scripts/play.py \
-  <TASK_ID> --wandb-path <RUN_PATH>
+  SuperMimic-GenCoord-G1 \
+  --hf-model alexis779/supermimic-g1-velocity-azimuth \
+  --initial-task velocity \
+  --command-mode azimuth
+```
+
+Plot training losses from `metrics.jsonl`:
+
+```bash
+uv run src/supermimic/scripts/plot_metrics.py logs/.../metrics.jsonl --out loss_chart.png
 ```
 
 ## Acknowledgements

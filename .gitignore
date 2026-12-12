@@ -218,3 +218,8 @@ __marimo__/
 **/logs/
 **/wandb/*
 **/artifacts/
+
+# local motion cache
+data/
+logs/
+
