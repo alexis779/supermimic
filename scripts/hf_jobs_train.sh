@@ -2,7 +2,7 @@
 # Launch SuperMimic velocity-slot training on Hugging Face Jobs.
 set -euo pipefail
 
-MODE="${1:-smoke}"  # smoke | full | walk | walk-smoke
+MODE="${1:-smoke}"  # smoke | full | walk | walk-smoke | walk-finetune
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WS_PARENT="$(cd "$ROOT/.." && pwd)"
 
@@ -59,6 +59,18 @@ case "$MODE" in
     JOB_NAME="supermimic-g1-bones-walk"
     TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations ${MAX_ITERS:-5000} --runner.log-interval ${LOG_INTERVAL:-5} --runner.save-interval ${SAVE_INTERVAL:-100} --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS}"
     ;;
+  walk-finetune)
+    # Correct torso lean: posture priors in tracking_reward + warmstart WM/actor.
+    FLAVOR="${HF_FLAVOR:-a100-large}"
+    TIMEOUT="${HF_TIMEOUT:-6h}"
+    SLOT_MIX_ARGS='--runner.slot-mix.motion 0.0 --runner.slot-mix.velocity 1.0'
+    MOTION_SRC="data/bones_walk"
+    RUN_NAME="g1-velocity-bones-walk-upright"
+    MODEL_REPO="${HF_MODEL_REPO:-alexis779/supermimic-g1-velocity-bones-walk-upright}"
+    WARMSTART="${HF_WARMSTART_MODEL:-alexis779/supermimic-g1-velocity-bones-walk}"
+    JOB_NAME="supermimic-g1-bones-walk-upright"
+    TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations ${MAX_ITERS:-2000} --runner.log-interval ${LOG_INTERVAL:-5} --runner.save-interval ${SAVE_INTERVAL:-100} --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS} --runner.hf-warmstart-model ${WARMSTART} --runner.hf-warmstart-policy"
+    ;;
   full)
     FLAVOR="${HF_FLAVOR:-a100-large}"
     TIMEOUT="${HF_TIMEOUT:-6h}"
@@ -66,7 +78,7 @@ case "$MODE" in
     TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations ${MAX_ITERS:-2000} --runner.log-interval ${LOG_INTERVAL:-5} --runner.save-interval ${SAVE_INTERVAL:-100} --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS}"
     ;;
   *)
-    echo "Unknown mode: $MODE (expected smoke|full|walk|walk-smoke)" >&2
+    echo "Unknown mode: $MODE (expected smoke|full|walk|walk-smoke|walk-finetune)" >&2
     exit 1
     ;;
 esac
@@ -97,6 +109,7 @@ DETACH_ARGS=()
 if [[ "${HF_DETACH:-1}" == "1" && "$MODE" != "smoke" && "$MODE" != "walk-smoke" ]]; then
   DETACH_ARGS+=(--detach)
 fi
+# walk-finetune detaches by default like walk.
 
 echo "[INFO] Submitting HF Job mode=$MODE flavor=$FLAVOR timeout=$TIMEOUT motion=$MOTION_SRC"
 uv run hf jobs run --flavor "$FLAVOR" --timeout "$TIMEOUT" \

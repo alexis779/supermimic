@@ -58,6 +58,9 @@ class SuperMimicRunnerCfg:
   """HF Hub model repo for checkpoint upload. None disables upload."""
   hf_warmstart_model: str | None = None
   """Optional HF model id to warm-start the world model from."""
+  hf_warmstart_policy: bool = False
+  """If true with ``hf_warmstart_model``, also load ``actor.pt`` (and ``critic.pt``
+  when present) so walk finetunes keep the prior gait while reward changes."""
   headless: bool = True
   buffer_size: int = 1000
   representation: str = "gencoord"  # "gencoord" or "maxcoord"
@@ -449,6 +452,20 @@ class SuperMimicRunner:
       self.cfg.critic_hidden_dims,
       output_dim=1,
     ).to(self.device)
+
+    if self.cfg.hf_warmstart_model is not None and self.cfg.hf_warmstart_policy:
+      model_dir = download_model_dir(self.cfg.hf_warmstart_model)
+      actor_path = model_dir / "actor.pt"
+      print(f"[INFO] Loading actor from HF: {self.cfg.hf_warmstart_model}")
+      actor.load_state_dict(
+        torch.load(actor_path, map_location=self.device, weights_only=False)
+      )
+      critic_path = model_dir / "critic.pt"
+      if critic_path.is_file():
+        print(f"[INFO] Loading critic from HF: {self.cfg.hf_warmstart_model}")
+        critic.load_state_dict(
+          torch.load(critic_path, map_location=self.device, weights_only=False)
+        )
 
     policy_cfg = self.cfg.policy
 
