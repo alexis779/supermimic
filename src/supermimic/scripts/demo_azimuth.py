@@ -14,11 +14,11 @@ from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 from mjlab.tasks.tracking.mdp import MotionCommandCfg
 from mjlab.utils.torch import configure_torch_backends
-from tensordict import TensorDict
 
 import supermimic.tasks  # noqa: F401
 from supermimic.runners.run_config import check_representation_matches, load_runner_cfg
 from supermimic.runners.supermimic_runner import build_actor, build_world_model
+from supermimic.scripts.play_utils import disable_motion_wrap_teleport
 from supermimic.tasks.task_spec import (
   build_actor_obs_td,
   speed_bearing_to_twist,
@@ -72,6 +72,8 @@ def demo(task_id: str, cfg: DemoConfig) -> None:
     command_term.motion_file = motion
 
   env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg=env_cfg, device=device))
+  # build_world_model() resets the env (and teleports onto a motion start). Patch
+  # wrap teleports only after that so the initial pose is still a real walk frame.
   wm = build_world_model(runner_cfg, env, device)
   representation = wm.representation
   wm.load_bundle(torch.load(model_dir / "world_model.pt", map_location=device, weights_only=False))
@@ -81,6 +83,7 @@ def demo(task_id: str, cfg: DemoConfig) -> None:
   actor.load_state_dict(torch.load(model_dir / "actor.pt", map_location=device, weights_only=False))
   actor.eval()
   actor.set_slot_mix({"velocity": 1.0})
+  disable_motion_wrap_teleport(env)
 
   task_specs = {ts.name: ts for ts in actor.task_specs}
   if "velocity" not in task_specs:
@@ -103,7 +106,7 @@ def demo(task_id: str, cfg: DemoConfig) -> None:
 
   with torch.no_grad():
     obs = env.get_observations()
-    for step in range(cfg.steps):
+    for _step in range(cfg.steps):
       curr_gt = obs["full_state"]
       gt_aux = representation.extract_aux_state(curr_gt)
       yaw = yaw_from_quat(gt_aux[:, 3:7])
@@ -153,6 +156,8 @@ def demo(task_id: str, cfg: DemoConfig) -> None:
       err = float(torch.atan2(torch.sin(bearing - yaw), torch.cos(bearing - yaw))[0])
       heading_errs.append(err)
 
+      # Episode timeouts should be rare in play (episode_length_s ~ 1e9); if one
+      # does fire, keep rolling without wiping the continuous trajectory plot.
       if bool(dones.any()):
         obs = env.get_observations()
         history = None
