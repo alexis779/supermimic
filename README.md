@@ -27,6 +27,14 @@ Motions and checkpoints use **Hugging Face Hub** (`HF_TOKEN`). Publish a starter
 uv run src/supermimic/scripts/bootstrap_hf_motions.py --repo-id alexis779/supermimic-motions
 ```
 
+For walk-only training from gated [BONES-SEED](https://huggingface.co/datasets/bones-studio/seed) (requires dataset access on the token):
+
+```bash
+uv run src/supermimic/scripts/bootstrap_bones_walk_motions.py --download-tar --local-only
+# optional: omit --local-only to publish alexis779/supermimic-motions-bones-walk
+./scripts/hf_jobs_train.sh walk          # velocity-only, a100-large
+```
+
 ## Usage
 
 Available task IDs:

@@ -2,7 +2,7 @@
 # Launch SuperMimic velocity-slot training on Hugging Face Jobs.
 set -euo pipefail
 
-MODE="${1:-smoke}"  # smoke | full
+MODE="${1:-smoke}"  # smoke | full | walk | walk-smoke
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WS_PARENT="$(cd "$ROOT/.." && pwd)"
 
@@ -27,16 +27,48 @@ fi
 IMAGE="${HF_JOB_IMAGE:-nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04}"
 
 SLOT_MIX_ARGS='--runner.slot-mix.motion 0.5 --runner.slot-mix.velocity 0.5'
-if [[ "$MODE" == "smoke" ]]; then
-  FLAVOR="${HF_FLAVOR:-a10g-small}"
-  TIMEOUT="${HF_TIMEOUT:-45m}"
-  TRAIN_ARGS="--num-envs 256 --runner.max-iterations 50 --runner.save-interval 25 --runner.log-interval 1 --runner.wm.batch-size 128 --runner.wm.num-batches 2 --runner.wm.horizon 8 --runner.policy.batch-size 128 --runner.policy.num-batches 1 --runner.policy.horizon 16 ${SLOT_MIX_ARGS}"
-else
-  FLAVOR="${HF_FLAVOR:-a100-large}"
-  TIMEOUT="${HF_TIMEOUT:-6h}"
-  # Leaner than paper-scale so Jobs finish with real loss curves in a few hours.
-  TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations ${MAX_ITERS:-2000} --runner.log-interval ${LOG_INTERVAL:-5} --runner.save-interval ${SAVE_INTERVAL:-100} --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS}"
-fi
+RUN_NAME="g1-velocity-azimuth-${MODE}"
+MODEL_REPO="${HF_MODEL_REPO:-alexis779/supermimic-g1-velocity-azimuth}"
+MOTION_SRC="data/motion.npz"
+JOB_NAME="supermimic-g1-velocity-${MODE}"
+
+case "$MODE" in
+  smoke)
+    FLAVOR="${HF_FLAVOR:-a10g-small}"
+    TIMEOUT="${HF_TIMEOUT:-45m}"
+    TRAIN_ARGS="--num-envs 256 --runner.max-iterations 50 --runner.save-interval 25 --runner.log-interval 1 --runner.wm.batch-size 128 --runner.wm.num-batches 2 --runner.wm.horizon 8 --runner.policy.batch-size 128 --runner.policy.num-batches 1 --runner.policy.horizon 16 ${SLOT_MIX_ARGS}"
+    ;;
+  walk-smoke)
+    FLAVOR="${HF_FLAVOR:-a10g-small}"
+    TIMEOUT="${HF_TIMEOUT:-45m}"
+    SLOT_MIX_ARGS='--runner.slot-mix.motion 0.0 --runner.slot-mix.velocity 1.0'
+    MOTION_SRC="data/bones_walk"
+    RUN_NAME="g1-velocity-bones-walk-smoke"
+    MODEL_REPO="${HF_MODEL_REPO:-alexis779/supermimic-g1-velocity-bones-walk}"
+    JOB_NAME="supermimic-g1-bones-walk-smoke"
+    TRAIN_ARGS="--num-envs 256 --runner.max-iterations 50 --runner.save-interval 25 --runner.log-interval 1 --runner.wm.batch-size 128 --runner.wm.num-batches 2 --runner.wm.horizon 8 --runner.policy.batch-size 128 --runner.policy.num-batches 1 --runner.policy.horizon 16 ${SLOT_MIX_ARGS}"
+    ;;
+  walk)
+    FLAVOR="${HF_FLAVOR:-a100-large}"
+    TIMEOUT="${HF_TIMEOUT:-8h}"
+    SLOT_MIX_ARGS='--runner.slot-mix.motion 0.0 --runner.slot-mix.velocity 1.0'
+    MOTION_SRC="data/bones_walk"
+    RUN_NAME="g1-velocity-bones-walk"
+    MODEL_REPO="${HF_MODEL_REPO:-alexis779/supermimic-g1-velocity-bones-walk}"
+    JOB_NAME="supermimic-g1-bones-walk"
+    TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations ${MAX_ITERS:-5000} --runner.log-interval ${LOG_INTERVAL:-5} --runner.save-interval ${SAVE_INTERVAL:-100} --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS}"
+    ;;
+  full)
+    FLAVOR="${HF_FLAVOR:-a100-large}"
+    TIMEOUT="${HF_TIMEOUT:-6h}"
+    # Leaner than paper-scale so Jobs finish with real loss curves in a few hours.
+    TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations ${MAX_ITERS:-2000} --runner.log-interval ${LOG_INTERVAL:-5} --runner.save-interval ${SAVE_INTERVAL:-100} --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS}"
+    ;;
+  *)
+    echo "Unknown mode: $MODE (expected smoke|full|walk|walk-smoke)" >&2
+    exit 1
+    ;;
+esac
 
 STAGE="${TMPDIR:-/tmp}/supermimic_hf_job_ws"
 rm -rf "$STAGE"
@@ -49,22 +81,25 @@ rsync -a --delete \
   "$MJLAB/" "$STAGE/mjlab_research/"
 
 # Bake converted motion so the Job does not depend on dataset download at boot.
-if [[ -f "$ROOT/data/motion.npz" ]]; then
-  mkdir -p "$STAGE/supermimic/data"
-  cp -f "$ROOT/data/motion.npz" "$STAGE/supermimic/data/motion.npz"
+mkdir -p "$STAGE/supermimic/data"
+if [[ -d "$ROOT/$MOTION_SRC" ]]; then
+  rsync -a --delete "$ROOT/$MOTION_SRC/" "$STAGE/supermimic/$MOTION_SRC/"
+elif [[ -f "$ROOT/$MOTION_SRC" ]]; then
+  mkdir -p "$STAGE/supermimic/$(dirname "$MOTION_SRC")"
+  cp -f "$ROOT/$MOTION_SRC" "$STAGE/supermimic/$MOTION_SRC"
 else
-  echo "Missing $ROOT/data/motion.npz — run bootstrap_hf_motions.py first" >&2
+  echo "Missing $ROOT/$MOTION_SRC — build motions first" >&2
   exit 1
 fi
 
 DETACH_ARGS=()
-if [[ "${HF_DETACH:-1}" == "1" && "$MODE" != "smoke" ]]; then
+if [[ "${HF_DETACH:-1}" == "1" && "$MODE" != "smoke" && "$MODE" != "walk-smoke" ]]; then
   DETACH_ARGS+=(--detach)
 fi
 
-echo "[INFO] Submitting HF Job mode=$MODE flavor=$FLAVOR timeout=$TIMEOUT"
+echo "[INFO] Submitting HF Job mode=$MODE flavor=$FLAVOR timeout=$TIMEOUT motion=$MOTION_SRC"
 uv run hf jobs run --flavor "$FLAVOR" --timeout "$TIMEOUT" \
-  --name "supermimic-g1-velocity-${MODE}" \
+  --name "$JOB_NAME" \
   -s HF_TOKEN \
   -v "$STAGE:/code:ro" \
   "${DETACH_ARGS[@]}" \
@@ -88,8 +123,8 @@ uv run hf jobs run --flavor "$FLAVOR" --timeout "$TIMEOUT" \
     CUDA_VISIBLE_DEVICES=0 uv run python -c 'import torch; print(\"cuda\", torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else None)'
     CUDA_VISIBLE_DEVICES=0 uv run src/supermimic/scripts/train.py \\
       SuperMimic-GenCoord-G1 \\
-      --runner.run-name g1-velocity-azimuth-${MODE} \\
-      --motion-file data/motion.npz \\
-      --runner.hf-model-repo alexis779/supermimic-g1-velocity-azimuth \\
+      --runner.run-name ${RUN_NAME} \\
+      --motion-file ${MOTION_SRC} \\
+      --runner.hf-model-repo ${MODEL_REPO} \\
       $TRAIN_ARGS
   "
