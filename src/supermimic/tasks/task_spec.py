@@ -192,20 +192,22 @@ def make_velocity_task(
     return torch.stack([v_b[:, 0], v_b[:, 1], w_b[:, 2]], dim=-1)
 
   def _apply_wz_curriculum(cmd: torch.Tensor) -> torch.Tensor:
+    # Keep this CUDA-graph safe: no host sync (``.any()`` / ``.item()`` / bool()).
     if wz_zero_prob <= 0.0 and wz_turn_prob <= 0.0:
       return cmd
     out = cmd.clone()
     n = out.shape[0]
     u = torch.rand(n, device=out.device)
+    wz = out[:, 2]
     if wz_zero_prob > 0.0:
-      out[u < wz_zero_prob, 2] = 0.0
+      wz = torch.where(u < wz_zero_prob, torch.zeros_like(wz), wz)
     if wz_turn_prob > 0.0 and turn_rates.numel() > 0:
       # Sample turns on a disjoint band after the zero band.
       turn_mask = (u >= wz_zero_prob) & (u < wz_zero_prob + wz_turn_prob)
-      if bool(turn_mask.any()):
-        rates = turn_rates.to(out.device)
-        idx = torch.randint(0, rates.numel(), (int(turn_mask.sum()),), device=out.device)
-        out[turn_mask, 2] = rates[idx]
+      rates = turn_rates.to(device=out.device, dtype=out.dtype)
+      idx = torch.randint(0, rates.numel(), (n,), device=out.device)
+      wz = torch.where(turn_mask, rates[idx], wz)
+    out[:, 2] = wz
     return out
 
   def extract(motion, motion_times, aux_state):
