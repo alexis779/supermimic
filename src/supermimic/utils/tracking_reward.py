@@ -7,18 +7,30 @@ body targets are re-anchored to the predicted root xy + yaw, matching
 
 Also includes mjlab-velocity-style posture priors (waist roll + torso upright) so
 velocity-only training cannot freely lean the torso while the pelvis stays good.
+
+When ``velocity_cmd`` is provided (body-frame ``[vx, vy, wz]``), adds command
+tracking terms so the policy is rewarded for following the velocity goal — not
+only the motion reference. This closes the goal/reward mismatch created by the
+online ``wz`` curriculum (forced zero / held turns on straight clips).
 """
 
 from __future__ import annotations
 
 import torch
-from mjlab.utils.lab_api.math import matrix_from_quat, quat_inv, quat_mul, yaw_quat
+from mjlab.utils.lab_api.math import (
+  matrix_from_quat,
+  quat_apply_inverse,
+  quat_inv,
+  quat_mul,
+  yaw_quat,
+)
 
 from supermimic.utils.helpers import rotation_error_magnitude, small_matmul
 
 # Positive weights inside ``tracking_reward`` (used for ``max_step_reward``).
-# Tracking: 0.5 + 0.5 + 1 + 1 + 1 + 1 = 5.0; posture: waist_roll 1.0 + upright 1.0.
-TRACKING_REWARD_MAX_POSITIVE_WEIGHT = 7.0
+# Tracking: 0.5 + 0.5 + 1 + 1 + 1 + 1 = 5.0; posture: waist_roll 1.0 + upright 1.0;
+# optional cmd tracking: lin 1.0 + wz 1.5 = 2.5 → ceiling 9.5 when cmd is used.
+TRACKING_REWARD_MAX_POSITIVE_WEIGHT = 9.5
 
 # Unitree G1 defaults matching SuperMimic tracking ``body_names`` / joint order.
 _G1_TORSO_BODY_INDEX = 7  # torso_link
@@ -27,6 +39,10 @@ _WAIST_ROLL_STD = 0.08  # rad; mjlab velocity posture scale
 _WAIST_ROLL_WEIGHT = 1.0
 _TORSO_UPRIGHT_STD = 0.447  # ~sqrt(0.2); mjlab-like projected-gravity scale
 _TORSO_UPRIGHT_WEIGHT = 1.0
+_CMD_LIN_VEL_WEIGHT = 1.0
+_CMD_LIN_VEL_STD = 0.5
+_CMD_ANG_VEL_Z_WEIGHT = 1.5
+_CMD_ANG_VEL_Z_STD = 0.4
 
 
 def _reanchor_targets(
@@ -69,12 +85,17 @@ def tracking_reward(
   soft_joint_pos_limits: torch.Tensor,
   dt: float,
   *,
+  velocity_cmd: torch.Tensor | None = None,
   waist_roll_joint_index: int = _G1_WAIST_ROLL_JOINT_INDEX,
   torso_body_index: int = _G1_TORSO_BODY_INDEX,
   waist_roll_std: float = _WAIST_ROLL_STD,
   waist_roll_weight: float = _WAIST_ROLL_WEIGHT,
   torso_upright_std: float = _TORSO_UPRIGHT_STD,
   torso_upright_weight: float = _TORSO_UPRIGHT_WEIGHT,
+  cmd_lin_vel_weight: float = _CMD_LIN_VEL_WEIGHT,
+  cmd_lin_vel_std: float = _CMD_LIN_VEL_STD,
+  cmd_ang_vel_z_weight: float = _CMD_ANG_VEL_Z_WEIGHT,
+  cmd_ang_vel_z_std: float = _CMD_ANG_VEL_Z_STD,
 ) -> torch.Tensor:
   """Gaussian-kernel reward matching the motion-tracking env.
 
@@ -84,6 +105,9 @@ def tracking_reward(
   Posture priors (defaults tuned for Unitree G1):
   - ``waist_roll`` near 0 (stops a free torso lean while the pelvis tracks)
   - torso body +Z near world up
+
+  Optional ``velocity_cmd`` (body-frame ``[vx, vy, wz]``) adds command-tracking
+  terms on the predicted root twist so yaw-rate / heading goals are rewarded.
   """
   tgt_pos, tgt_mat, tgt_lin_vel, tgt_ang_vel = _reanchor_targets(
     target_pos, target_quat, target_lin_vel, target_ang_vel, aux_state
@@ -106,6 +130,24 @@ def tracking_reward(
     (torch.sum((pred_ang_vel - tgt_ang_vel) ** 2, dim=-1).mean(-1), 1.0, 0.8),
   ]
   reward = sum(w * torch.exp(-err / std**2) for err, w, std in terms)
+
+  if velocity_cmd is not None:
+    # Predicted root twist in the body frame (mjlab velocity-command convention).
+    quat = aux_state[..., 3:7]
+    v_b = quat_apply_inverse(quat, pred_lin_vel[..., 0, :])
+    w_b = quat_apply_inverse(quat, pred_ang_vel[..., 0, :])
+    lin_err = (v_b[..., 0] - velocity_cmd[..., 0]) ** 2 + (
+      v_b[..., 1] - velocity_cmd[..., 1]
+    ) ** 2
+    wz_err = (w_b[..., 2] - velocity_cmd[..., 2]) ** 2
+    if cmd_lin_vel_weight != 0.0:
+      reward = reward + cmd_lin_vel_weight * torch.exp(
+        -lin_err / cmd_lin_vel_std**2
+      )
+    if cmd_ang_vel_z_weight != 0.0:
+      reward = reward + cmd_ang_vel_z_weight * torch.exp(
+        -wz_err / cmd_ang_vel_z_std**2
+      )
 
   joint_pos, _ = joint_state.chunk(2, dim=-1)
   if waist_roll_weight != 0.0:

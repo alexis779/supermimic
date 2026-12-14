@@ -86,3 +86,47 @@ def test_ang_vel_mismatch_is_costly() -> None:
   bad[..., 2] = 0.5  # rad/s yaw-rate error vs zero target
   mismatched = tracking_reward(**{**args, "pred_ang_vel": bad})
   assert float((matched - mismatched).mean()) > 0.005
+
+
+def test_velocity_cmd_wz_mismatch_is_costly() -> None:
+  """Commanded yaw-rate tracking must punish ignoring wz_cmd."""
+  args = _base_args()
+  batch = args["aux_state"].shape[0]
+  cmd = torch.zeros(batch, 3)
+  cmd[:, 2] = 0.4
+  matched = tracking_reward(**args, velocity_cmd=cmd, cmd_lin_vel_weight=0.0)
+  # Pred ang vel is zero in world (= body for identity quat) → mismatch vs 0.4.
+  mismatched = tracking_reward(
+    **{**args, "pred_ang_vel": args["pred_ang_vel"]},
+    velocity_cmd=cmd,
+    cmd_lin_vel_weight=0.0,
+  )
+  # Perfect match: set body wz = 0.4.
+  good_ang = args["pred_ang_vel"].clone()
+  good_ang[..., 0, 2] = 0.4
+  followed = tracking_reward(
+    **{**args, "pred_ang_vel": good_ang},
+    velocity_cmd=cmd,
+    cmd_lin_vel_weight=0.0,
+  )
+  assert float((followed - mismatched).mean()) > 0.01
+  # Matched without cmd terms uses default zeros; with cmd=0.4 zeros should score lower.
+  zero_cmd = torch.zeros(batch, 3)
+  zero_ok = tracking_reward(**args, velocity_cmd=zero_cmd, cmd_lin_vel_weight=0.0)
+  assert float((zero_ok - matched).mean()) > 0.01
+
+
+def test_velocity_cmd_lin_tracks_body_frame() -> None:
+  args = _base_args()
+  batch = args["aux_state"].shape[0]
+  cmd = torch.zeros(batch, 3)
+  cmd[:, 0] = 0.55
+  good_lin = args["pred_lin_vel"].clone()
+  good_lin[..., 0, 0] = 0.55
+  followed = tracking_reward(
+    **{**args, "pred_lin_vel": good_lin},
+    velocity_cmd=cmd,
+    cmd_ang_vel_z_weight=0.0,
+  )
+  ignored = tracking_reward(**args, velocity_cmd=cmd, cmd_ang_vel_z_weight=0.0)
+  assert float((followed - ignored).mean()) > 0.005

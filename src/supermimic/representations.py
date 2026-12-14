@@ -418,12 +418,16 @@ class StateRepresentation(nn.Module, ABC):
     target_body_quat_w: torch.Tensor,
     target_body_lin_vel_w: torch.Tensor,
     target_body_ang_vel_w: torch.Tensor,
+    velocity_cmd: torch.Tensor | None = None,
   ) -> torch.Tensor:
     """Per-env scalar reward used for WM-env rollouts.
 
     ``action``/``last_action`` are raw policy outputs (pre-scale/offset), as the
     replay buffer stores them; :class:`supermimic.models.Dynamics` is the sole
     place the raw→proc transform is applied.
+
+    Optional ``velocity_cmd`` (body-frame ``[vx, vy, wz]``) enables command
+    tracking terms in ``tracking_reward``.
     """
     return tracking_reward(
       next_aux_state,
@@ -437,6 +441,7 @@ class StateRepresentation(nn.Module, ABC):
       target_body_ang_vel_w,
       self._soft_joint_pos_limits,
       self.dt,
+      velocity_cmd=velocity_cmd,
     )
 
   @abstractmethod

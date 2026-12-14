@@ -90,6 +90,8 @@ class WorldModelEnv:
     )
     self.joint_state = self.representation.joint_state(self.rep_state)
     term_prob = self._compute_term_prob(self.aux_state, *self._ref_body_state[:2])
+    # Velocity goal shown to the actor this step (before the clip advances).
+    velocity_cmd = self._task_goal_obs.get("velocity")
     rewards = self.representation.compute_wm_reward_from_reference(
       self.rep_state,
       self.aux_state,
@@ -97,6 +99,7 @@ class WorldModelEnv:
       actions,
       self.last_actions,
       *self._ref_body_state,
+      velocity_cmd=velocity_cmd,
     )
     self.last_actions = actions
 
