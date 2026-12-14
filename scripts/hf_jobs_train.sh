@@ -2,7 +2,7 @@
 # Launch SuperMimic velocity-slot training on Hugging Face Jobs.
 set -euo pipefail
 
-MODE="${1:-smoke}"  # smoke | full | walk | walk-smoke | walk-finetune
+MODE="${1:-smoke}"  # smoke | full | walk | walk-smoke | walk-finetune | walk-yaw
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WS_PARENT="$(cd "$ROOT/.." && pwd)"
 
@@ -72,6 +72,18 @@ case "$MODE" in
     # Use literals (not ${MAX_ITERS:-...}) so a leftover export cannot inflate the run.
     TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations 2000 --runner.log-interval 5 --runner.save-interval 100 --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS} --runner.hf-warmstart-model ${WARMSTART} --runner.hf-warmstart-policy True"
     ;;
+  walk-yaw)
+    # Kill CW yaw residual: augmented turns/mirrors + tighter ang-vel reward + wz curriculum.
+    FLAVOR="${HF_FLAVOR:-h200}"
+    TIMEOUT="${HF_TIMEOUT:-14h}"
+    SLOT_MIX_ARGS='--runner.slot-mix.motion 0.0 --runner.slot-mix.velocity 1.0'
+    MOTION_SRC="data/bones_walk_aug"
+    RUN_NAME="g1-velocity-bones-walk-yaw"
+    MODEL_REPO="${HF_MODEL_REPO:-alexis779/supermimic-g1-velocity-bones-walk-yaw}"
+    WARMSTART="${HF_WARMSTART_MODEL:-alexis779/supermimic-g1-velocity-bones-walk}"
+    JOB_NAME="supermimic-g1-bones-walk-yaw"
+    TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations ${MAX_ITERS:-3000} --runner.log-interval 5 --runner.save-interval 100 --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS} --runner.hf-warmstart-model ${WARMSTART} --runner.hf-warmstart-policy True"
+    ;;
   full)
     FLAVOR="${HF_FLAVOR:-a100-large}"
     TIMEOUT="${HF_TIMEOUT:-6h}"
@@ -79,7 +91,7 @@ case "$MODE" in
     TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations ${MAX_ITERS:-2000} --runner.log-interval ${LOG_INTERVAL:-5} --runner.save-interval ${SAVE_INTERVAL:-100} --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS}"
     ;;
   *)
-    echo "Unknown mode: $MODE (expected smoke|full|walk|walk-smoke|walk-finetune)" >&2
+    echo "Unknown mode: $MODE (expected smoke|full|walk|walk-smoke|walk-finetune|walk-yaw)" >&2
     exit 1
     ;;
 esac

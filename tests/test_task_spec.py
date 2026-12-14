@@ -147,6 +147,43 @@ class TestCommandNoise:
     assert cmd[:, 2].min() >= -1.0 and cmd[:, 2].max() <= 1.0
 
 
+class TestWzCurriculum:
+  def test_wz_zero_prob_forces_zero_yaw_rate(self):
+    motion = FakeMotion(torch.zeros(2, 3), torch.zeros(2, 3))
+    task = make_velocity_task(
+      lin_vel_x_range=(-10.0, 10.0),
+      lin_vel_y_range=(-10.0, 10.0),
+      ang_vel_z_range=(-10.0, 10.0),
+      window_frames=0,
+      command_noise=(0.0, 0.0, 0.0),
+      wz_zero_prob=1.0,
+      wz_turn_prob=0.0,
+    )
+    # Nonzero reference wz should be cleared.
+    motion.root_ang_vel_w[0] = torch.tensor([0.0, 0.0, 0.9])
+    cmd = task.extract_training_goal(motion, torch.zeros(32, dtype=torch.long), identity_aux(32))
+    assert torch.allclose(cmd[:, 2], torch.zeros(32), atol=1e-6)
+
+  def test_wz_turn_prob_samples_configured_rates(self):
+    motion = FakeMotion(torch.zeros(2, 3), torch.zeros(2, 3))
+    rates = (-0.4, 0.4)
+    task = make_velocity_task(
+      lin_vel_x_range=(-10.0, 10.0),
+      lin_vel_y_range=(-10.0, 10.0),
+      ang_vel_z_range=(-10.0, 10.0),
+      window_frames=0,
+      command_noise=(0.0, 0.0, 0.0),
+      wz_zero_prob=0.0,
+      wz_turn_prob=1.0,
+      wz_turn_rates=rates,
+    )
+    cmd = task.extract_training_goal(motion, torch.zeros(64, dtype=torch.long), identity_aux(64))
+    for v in cmd[:, 2].tolist():
+      assert any(abs(v - r) < 1e-5 for r in rates)
+    assert len(set(round(v, 5) for v in cmd[:, 2].tolist())) >= 1
+
+
+
 class TestInferenceHelpers:
   def test_build_inference_goal_obs_is_identity(self):
     """Raw goal is already body-frame; build_obs is a passthrough."""

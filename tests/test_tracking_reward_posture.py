@@ -76,3 +76,13 @@ def test_zero_waist_matches_disabled_posture_weight() -> None:
   without = tracking_reward(**args, waist_roll_weight=0.0, torso_upright_weight=0.0)
   # With perfect posture, priors add weight*dt each (1.0 + 1.0) * dt.
   assert torch.allclose(with_prior - without, torch.full_like(with_prior, 0.04), atol=1e-5)
+
+
+def test_ang_vel_mismatch_is_costly() -> None:
+  """Tighter ang-vel kernel (std=0.8) must punish a clear yaw-rate error."""
+  args = _base_args()
+  matched = tracking_reward(**args)
+  bad = args["pred_ang_vel"].clone()
+  bad[..., 2] = 0.5  # rad/s yaw-rate error vs zero target
+  mismatched = tracking_reward(**{**args, "pred_ang_vel": bad})
+  assert float((matched - mismatched).mean()) > 0.005

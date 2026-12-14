@@ -33,6 +33,15 @@ For walk-only training from gated [BONES-SEED](https://huggingface.co/datasets/b
 uv run src/supermimic/scripts/bootstrap_bones_walk_motions.py --download-tar --local-only
 # optional: omit --local-only to publish alexis779/supermimic-motions-bones-walk
 ./scripts/hf_jobs_train.sh walk          # velocity-only, a100-large
+
+# Yaw-drift fix: mirror + yaw-bent clips, then retrain with wz curriculum
+uv run python -m supermimic.scripts.augment_bones_walk_motions \
+  --src data/bones_walk --dst data/bones_walk_aug
+./scripts/hf_jobs_train.sh walk-yaw      # warmstart from bones-walk onto aug pack
+# Probe open-loop yaw (wz=0 should not spin):
+MUJOCO_GL=egl uv run python -m supermimic.scripts.eval_yaw_tracking \
+  --hf-model alexis779/supermimic-g1-velocity-bones-walk-yaw \
+  --motion-file data/bones_walk_loop_demo.npz
 ```
 
 ## Usage

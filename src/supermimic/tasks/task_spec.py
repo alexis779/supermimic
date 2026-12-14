@@ -138,6 +138,10 @@ def make_velocity_task(
   window_frames: int,
   command_noise: tuple[float, float, float],
   device: str = "cpu",
+  *,
+  wz_zero_prob: float = 0.0,
+  wz_turn_prob: float = 0.0,
+  wz_turn_rates: tuple[float, ...] = (-0.6, -0.4, -0.2, 0.2, 0.4, 0.6),
 ) -> TaskSpec:
   """Velocity-command task: 3D body-frame ``[vx_b, vy_b, wz_b]``.
 
@@ -147,6 +151,10 @@ def make_velocity_task(
   and perturbed by fresh per-step uniform noise (``command_noise``,
   per-axis half-width) clamped to the configured ranges; at inference time
   the slider widgets supply it directly.
+
+  Optional yaw curriculum (after noise, before clamp):
+  - ``wz_zero_prob``: force ``wz=0`` so a CW residual is explicitly wrong
+  - ``wz_turn_prob``: replace ``wz`` with a sample from ``wz_turn_rates``
 
   ``window_frames`` controls a centered mean over N motion frames around
   ``t`` (``0`` or ``1`` = raw instantaneous). The reference motion is
@@ -162,6 +170,7 @@ def make_velocity_task(
     [lin_vel_x_range[1], lin_vel_y_range[1], ang_vel_z_range[1]], device=device
   )
   noise_half = torch.tensor(command_noise, device=device)
+  turn_rates = torch.tensor(wz_turn_rates, device=device, dtype=torch.float32)
 
   def _clamp(cmd):
     return torch.clamp(cmd, lo.to(cmd.device), hi.to(cmd.device))
@@ -182,10 +191,27 @@ def make_velocity_task(
     w_b = quat_apply_inverse(quat, _centered_mean(motion.root_ang_vel_w, times))
     return torch.stack([v_b[:, 0], v_b[:, 1], w_b[:, 2]], dim=-1)
 
+  def _apply_wz_curriculum(cmd: torch.Tensor) -> torch.Tensor:
+    if wz_zero_prob <= 0.0 and wz_turn_prob <= 0.0:
+      return cmd
+    out = cmd.clone()
+    n = out.shape[0]
+    u = torch.rand(n, device=out.device)
+    if wz_zero_prob > 0.0:
+      out[u < wz_zero_prob, 2] = 0.0
+    if wz_turn_prob > 0.0 and turn_rates.numel() > 0:
+      # Sample turns on a disjoint band after the zero band.
+      turn_mask = (u >= wz_zero_prob) & (u < wz_zero_prob + wz_turn_prob)
+      if bool(turn_mask.any()):
+        rates = turn_rates.to(out.device)
+        idx = torch.randint(0, rates.numel(), (int(turn_mask.sum()),), device=out.device)
+        out[turn_mask, 2] = rates[idx]
+    return out
+
   def extract(motion, motion_times, aux_state):
     cmd = _body_frame_cmd(motion, motion_times, aux_state[:, 3:7])
     noise = (torch.rand_like(cmd) * 2 - 1) * noise_half.to(cmd.device)
-    return _clamp(cmd + noise)
+    return _clamp(_apply_wz_curriculum(cmd + noise))
 
   def precompute_replay_goal(motion):
     """Project each frame's centered-mean world velocity into the body frame
@@ -225,6 +251,12 @@ class VelocityTaskCfg:
   command_noise: tuple[float, float, float] = (0.5, 0.5, 0.785)
   """Uniform noise half-width per axis (lin_x, lin_y, ang_z) added to the
   velocity command each step, then clamped to the configured ranges."""
+  wz_zero_prob: float = 0.2
+  """Fraction of training steps that force ``wz=0`` (kill CW residual)."""
+  wz_turn_prob: float = 0.25
+  """Fraction of training steps that replace ``wz`` with a turn-rate sample."""
+  wz_turn_rates: tuple[float, ...] = (-0.6, -0.4, -0.2, 0.2, 0.4, 0.6)
+  """Discrete body yaw rates used by ``wz_turn_prob``."""
 
 
 @dataclass(frozen=True)
@@ -249,5 +281,8 @@ def resolve_task_specs(
       tasks.velocity.window_frames,
       tasks.velocity.command_noise,
       device,
+      wz_zero_prob=tasks.velocity.wz_zero_prob,
+      wz_turn_prob=tasks.velocity.wz_turn_prob,
+      wz_turn_rates=tasks.velocity.wz_turn_rates,
     ),
   ]
