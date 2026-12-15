@@ -185,9 +185,11 @@ def tracking_reward(
     )
 
   # Unitree hip_pos: keep hip roll/yaw near default (0) to reduce lateral drift.
+  # Index with Python ints (not a CPU LongTensor) so CUDA-graph capture stays valid.
   if hip_pos_weight != 0.0 and len(hip_roll_yaw_indices) > 0:
-    idx = list(hip_roll_yaw_indices)
-    hip_err = joint_pos[..., idx]
+    hip_err = torch.stack(
+      [joint_pos[..., int(i)] for i in hip_roll_yaw_indices], dim=-1
+    )
     hip_err_sq = torch.sum(hip_err**2, dim=-1)
     reward = reward + hip_pos_weight * torch.exp(-hip_err_sq / hip_pos_std**2)
 
