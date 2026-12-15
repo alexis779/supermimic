@@ -97,7 +97,8 @@ case "$MODE" in
     JOB_NAME="supermimic-g1-bones-walk-heading"
     # Stronger turn curriculum + quieter ang-z noise so wz_cmd is a clear learning signal.
     # Literals for max-iterations so a leftover MAX_ITERS export cannot inflate the run.
-    TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations 4000 --runner.log-interval 5 --runner.save-interval 100 --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS} --runner.hf-warmstart-model ${WARMSTART} --runner.hf-warmstart-policy True --runner.tasks.velocity.wz-zero-prob 0.25 --runner.tasks.velocity.wz-turn-prob 0.35 --runner.tasks.velocity.command-noise 0.5 0.5 0.2"
+    # command-noise must be one comma-separated token for the full train.py tyro parser.
+    TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations 4000 --runner.log-interval 5 --runner.save-interval 100 --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS} --runner.hf-warmstart-model ${WARMSTART} --runner.hf-warmstart-policy True --runner.tasks.velocity.wz-zero-prob 0.25 --runner.tasks.velocity.wz-turn-prob 0.35 --runner.tasks.velocity.command-noise 0.5,0.5,0.2"
     ;;
   full)
     FLAVOR="${HF_FLAVOR:-a100-large}"
