@@ -130,3 +130,53 @@ def test_velocity_cmd_lin_tracks_body_frame() -> None:
   )
   ignored = tracking_reward(**args, velocity_cmd=cmd, cmd_ang_vel_z_weight=0.0)
   assert float((followed - ignored).mean()) > 0.005
+
+
+def test_cmd_heading_mismatch_is_costly() -> None:
+  """Absolute yaw vs motion-root heading must matter when velocity_cmd is set."""
+  args = _base_args()
+  batch = args["aux_state"].shape[0]
+  cmd = torch.zeros(batch, 3)
+  matched_on = tracking_reward(
+    **args, velocity_cmd=cmd, cmd_lin_vel_weight=0.0, cmd_ang_vel_z_weight=0.0
+  )
+  matched_off = tracking_reward(
+    **args,
+    velocity_cmd=cmd,
+    cmd_lin_vel_weight=0.0,
+    cmd_ang_vel_z_weight=0.0,
+    cmd_heading_weight=0.0,
+  )
+  # Perfect heading → term ≈ weight * dt.
+  assert float((matched_on - matched_off).mean()) > 0.02
+
+  yaw = torch.deg2rad(torch.tensor(25.0))
+  aux = args["aux_state"].clone()
+  aux[:, 3] = torch.cos(yaw / 2)
+  aux[:, 6] = torch.sin(yaw / 2)
+  yawed = {**args, "aux_state": aux}
+  mis_on = tracking_reward(
+    **yawed, velocity_cmd=cmd, cmd_lin_vel_weight=0.0, cmd_ang_vel_z_weight=0.0
+  )
+  mis_off = tracking_reward(
+    **yawed,
+    velocity_cmd=cmd,
+    cmd_lin_vel_weight=0.0,
+    cmd_ang_vel_z_weight=0.0,
+    cmd_heading_weight=0.0,
+  )
+  # Large heading error → heading bonus nearly vanishes.
+  assert float((mis_on - mis_off).mean()) < 0.005
+  assert float((matched_on - matched_off).mean()) > float((mis_on - mis_off).mean()) + 0.01
+
+
+def test_hip_pos_deviation_lowers_reward() -> None:
+  """Unitree hip_pos: hip roll/yaw away from 0 must lower reward."""
+  args = _base_args()
+  upright = tracking_reward(**args)
+  leaned = args["joint_state"].clone()
+  # left_hip_roll=1, left_hip_yaw=2
+  leaned[:, 1] = 0.25
+  leaned[:, 2] = -0.25
+  leaned_r = tracking_reward(**{**args, "joint_state": leaned})
+  assert float((upright - leaned_r).mean()) > 0.005

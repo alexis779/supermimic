@@ -38,20 +38,42 @@ def speed_bearing_to_twist(
   *,
   heading_control_stiffness: float = 0.5,
   ang_vel_z_range: tuple[float, float] = (-3.14, 3.14),
+  cross_track_error: torch.Tensor | None = None,
+  cross_track_stiffness: float = 0.3,
 ) -> torch.Tensor:
   """Map world azimuth command to body-frame twist ``[vx, vy, wz]``.
 
   Walks forward at ``speed`` while yaw-rate-correcting toward ``bearing``
   (same outer loop as mjlab ``UniformVelocityCommand`` heading mode).
+
+  Optional ``cross_track_error`` adds Unitree/legged_gym path correction:
+  signed lateral offset into the yaw-rate command (``-lat`` when ``lat`` is left
+  of the bearing line), so the robot steers back onto the commanded path.
   """
   heading_error = wrap_to_pi(bearing - robot_yaw)
-  wz = torch.clamp(
-    heading_control_stiffness * heading_error,
-    min=ang_vel_z_range[0],
-    max=ang_vel_z_range[1],
-  )
+  wz = heading_control_stiffness * heading_error
+  if cross_track_error is not None and cross_track_stiffness != 0.0:
+    wz = wz + cross_track_stiffness * cross_track_error
+  wz = torch.clamp(wz, min=ang_vel_z_range[0], max=ang_vel_z_range[1])
   zeros = torch.zeros_like(speed)
   return torch.stack([speed, zeros, wz], dim=-1)
+
+
+def cross_track_error_from_pose(
+  pos_xy: torch.Tensor,
+  origin_xy: torch.Tensor,
+  bearing: torch.Tensor,
+) -> torch.Tensor:
+  """Signed cross-track error for ``speed_bearing_to_twist`` (Unitree convention).
+
+  ``lat`` is left-of-bearing displacement; returned value is ``-lat`` so positive
+  left offset yields a rightward (negative) yaw-rate correction when stiffness>0.
+  ``pos_xy``/``origin_xy`` are ``(..., 2)``; ``bearing`` broadcasts over batch.
+  """
+  delta = pos_xy - origin_xy
+  # lat = -dx sin θ + dy cos θ
+  lat = -delta[..., 0] * torch.sin(bearing) + delta[..., 1] * torch.cos(bearing)
+  return -lat
 
 
 if TYPE_CHECKING:

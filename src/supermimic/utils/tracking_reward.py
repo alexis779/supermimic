@@ -12,6 +12,10 @@ When ``velocity_cmd`` is provided (body-frame ``[vx, vy, wz]``), adds command
 tracking terms so the policy is rewarded for following the velocity goal — not
 only the motion reference. This closes the goal/reward mismatch created by the
 online ``wz`` curriculum (forced zero / held turns on straight clips).
+
+Also ports Unitree G1 anti-drift fine-tune terms (prakash-aryan):
+- absolute heading match vs motion-root yaw (not only ``wz`` derivative)
+- hip roll/yaw near default (Unitree ``hip_pos``) to suppress lateral drift cause
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from mjlab.utils.lab_api.math import (
   quat_apply_inverse,
   quat_inv,
   quat_mul,
+  wrap_to_pi,
   yaw_quat,
 )
 
@@ -29,8 +34,8 @@ from supermimic.utils.helpers import rotation_error_magnitude, small_matmul
 
 # Positive weights inside ``tracking_reward`` (used for ``max_step_reward``).
 # Tracking: 0.5 + 0.5 + 1 + 1 + 1 + 1 = 5.0; posture: waist_roll 1.0 + upright 1.0;
-# optional cmd tracking: lin 1.0 + wz 1.5 = 2.5 → ceiling 9.5 when cmd is used.
-TRACKING_REWARD_MAX_POSITIVE_WEIGHT = 9.5
+# optional cmd tracking: lin 1.0 + wz 1.5 + heading 1.5 = 4.0; hip_pos 1.0 → ceiling 12.0.
+TRACKING_REWARD_MAX_POSITIVE_WEIGHT = 12.0
 
 # Unitree G1 defaults matching SuperMimic tracking ``body_names`` / joint order.
 _G1_TORSO_BODY_INDEX = 7  # torso_link
@@ -43,6 +48,13 @@ _CMD_LIN_VEL_WEIGHT = 1.0
 _CMD_LIN_VEL_STD = 0.5
 _CMD_ANG_VEL_Z_WEIGHT = 1.5
 _CMD_ANG_VEL_Z_STD = 0.4
+# Absolute heading vs motion-root yaw (Unitree yaw_penalty analogue, Gaussian).
+_CMD_HEADING_WEIGHT = 1.5
+_CMD_HEADING_STD = 0.25  # rad; ~14°
+# Hip roll/yaw near default (Unitree hip_pos). Indices in G1 29-DOF joint order.
+_G1_HIP_ROLL_YAW_INDICES = (1, 2, 7, 8)  # L/R hip_roll, hip_yaw
+_HIP_POS_WEIGHT = 1.0
+_HIP_POS_STD = 0.1  # rad
 
 
 def _reanchor_targets(
@@ -96,6 +108,11 @@ def tracking_reward(
   cmd_lin_vel_std: float = _CMD_LIN_VEL_STD,
   cmd_ang_vel_z_weight: float = _CMD_ANG_VEL_Z_WEIGHT,
   cmd_ang_vel_z_std: float = _CMD_ANG_VEL_Z_STD,
+  cmd_heading_weight: float = _CMD_HEADING_WEIGHT,
+  cmd_heading_std: float = _CMD_HEADING_STD,
+  hip_pos_weight: float = _HIP_POS_WEIGHT,
+  hip_pos_std: float = _HIP_POS_STD,
+  hip_roll_yaw_indices: tuple[int, ...] = _G1_HIP_ROLL_YAW_INDICES,
 ) -> torch.Tensor:
   """Gaussian-kernel reward matching the motion-tracking env.
 
@@ -148,6 +165,17 @@ def tracking_reward(
       reward = reward + cmd_ang_vel_z_weight * torch.exp(
         -wz_err / cmd_ang_vel_z_std**2
       )
+    # Absolute heading (yaw angle), not only yaw-rate — Unitree yaw_penalty.
+    if cmd_heading_weight != 0.0:
+      qw, qx, qy, qz = quat.unbind(-1)
+      pred_yaw = torch.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz))
+      tq = target_quat[..., 0, :]
+      tw, tx, ty, tz = tq.unbind(-1)
+      tgt_yaw = torch.atan2(2 * (tw * tz + tx * ty), 1 - 2 * (ty * ty + tz * tz))
+      heading_err = wrap_to_pi(pred_yaw - tgt_yaw)
+      reward = reward + cmd_heading_weight * torch.exp(
+        -(heading_err / cmd_heading_std) ** 2
+      )
 
   joint_pos, _ = joint_state.chunk(2, dim=-1)
   if waist_roll_weight != 0.0:
@@ -155,6 +183,13 @@ def tracking_reward(
     reward = reward + waist_roll_weight * torch.exp(
       -(waist_roll / waist_roll_std) ** 2
     )
+
+  # Unitree hip_pos: keep hip roll/yaw near default (0) to reduce lateral drift.
+  if hip_pos_weight != 0.0 and len(hip_roll_yaw_indices) > 0:
+    idx = list(hip_roll_yaw_indices)
+    hip_err = joint_pos[..., idx]
+    hip_err_sq = torch.sum(hip_err**2, dim=-1)
+    reward = reward + hip_pos_weight * torch.exp(-hip_err_sq / hip_pos_std**2)
 
   if torso_upright_weight != 0.0:
     # Body +Z expressed in world; upright when its XY components vanish.

@@ -21,6 +21,7 @@ from supermimic.runners.supermimic_runner import build_actor, build_world_model
 from supermimic.scripts.play_utils import disable_motion_wrap_teleport
 from supermimic.tasks.task_spec import (
   build_actor_obs_td,
+  cross_track_error_from_pose,
   speed_bearing_to_twist,
   yaw_from_quat,
 )
@@ -39,6 +40,7 @@ class DemoConfig:
   speed: float = 0.6
   bearing: float = 0.785398  # +45 deg
   heading_control_stiffness: float = 0.5
+  cross_track_stiffness: float = 0.3
   steps: int = 400
   device: str | None = None
   out: Path = Path("/opt/cursor/artifacts/g1_azimuth_controller_demo.png")
@@ -101,6 +103,7 @@ def demo(task_id: str, cfg: DemoConfig) -> None:
   bearings: list[float] = []
   heading_errs: list[float] = []
   history = None
+  path_origin = None
   last_actions = None
   sim_ctx = None
 
@@ -112,12 +115,18 @@ def demo(task_id: str, cfg: DemoConfig) -> None:
       yaw = yaw_from_quat(gt_aux[:, 3:7])
       speed = torch.full((gt_aux.shape[0],), cfg.speed, device=device)
       bearing = torch.full((gt_aux.shape[0],), cfg.bearing, device=device)
+      root_xy = gt_aux[:, :2]
+      if path_origin is None:
+        path_origin = root_xy.detach().clone()
+      cte = cross_track_error_from_pose(root_xy, path_origin, bearing)
       twist = speed_bearing_to_twist(
         speed,
         bearing,
         yaw,
         heading_control_stiffness=cfg.heading_control_stiffness,
         ang_vel_z_range=ang_range,
+        cross_track_error=cte,
+        cross_track_stiffness=cfg.cross_track_stiffness,
       )
       actor_goal = ts.build_inference_goal_obs(twist)
 

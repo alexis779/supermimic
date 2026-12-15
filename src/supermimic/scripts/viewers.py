@@ -27,6 +27,7 @@ from supermimic.tasks.task_spec import (
   build_actor_obs_td,
   speed_bearing_to_twist,
   yaw_from_quat,
+  cross_track_error_from_pose,
 )
 
 
@@ -60,6 +61,8 @@ class SuperMimicViewerMixin:
     self._azimuth_speed = 0.5
     self._azimuth_bearing = 0.0
     self._heading_control_stiffness = 0.5
+    self._cross_track_stiffness = 0.3
+    self._path_origin_xy = None  # set on first azimuth step
     device = next(self.policy.parameters()).device
     self._raw_goal_state: dict[str, torch.Tensor] = {
       name: torch.zeros(1, ts.raw_goal_dim, device=device)
@@ -172,12 +175,18 @@ class SuperMimicViewerMixin:
           if getattr(spec, "name", "").startswith("Ang Vel Z"):
             ranges = (spec.min, spec.max)
             break
+        root_xy = aux_state[:, :2]
+        if self._path_origin_xy is None or self._path_origin_xy.shape[0] != root_xy.shape[0]:
+          self._path_origin_xy = root_xy.detach().clone()
+        cte = cross_track_error_from_pose(root_xy, self._path_origin_xy, bearing)
         raw = speed_bearing_to_twist(
           speed,
           bearing,
           yaw,
           heading_control_stiffness=self._heading_control_stiffness,
           ang_vel_z_range=ranges or (-3.14, 3.14),
+          cross_track_error=cte,
+          cross_track_stiffness=self._cross_track_stiffness,
         )
         # Keep raw-goal buffer in sync so twist sliders reflect the command.
         self._raw_goal_state[self.current_task] = raw[:1].detach().clone()

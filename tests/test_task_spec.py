@@ -11,6 +11,7 @@ from supermimic.tasks.task_spec import (
   TasksCfg,
   make_velocity_task,
   resolve_task_specs,
+  cross_track_error_from_pose,
   speed_bearing_to_twist,
   yaw_from_quat,
 )
@@ -233,3 +234,20 @@ class TestAzimuthTwist:
     quat = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
     yaw = yaw_from_quat(quat)
     assert torch.allclose(yaw, torch.tensor([0.0]), atol=1e-5)
+
+
+  def test_cross_track_steers_back_to_path(self):
+    speed = torch.tensor([1.0])
+    bearing = torch.tensor([0.0])  # +X
+    yaw = torch.tensor([0.0])
+    # Robot left of path (y>0) → Unitree err = -y < 0 → negative wz (turn right)
+    err = cross_track_error_from_pose(
+      torch.tensor([[0.0, 0.5]]),
+      torch.tensor([[0.0, 0.0]]),
+      bearing,
+    )
+    assert torch.allclose(err, torch.tensor([-0.5]), atol=1e-5)
+    twist = speed_bearing_to_twist(
+      speed, bearing, yaw, cross_track_error=err, cross_track_stiffness=0.3
+    )
+    assert float(twist[0, 2]) < 0.0
