@@ -2,7 +2,7 @@
 # Launch SuperMimic velocity-slot training on Hugging Face Jobs.
 set -euo pipefail
 
-MODE="${1:-}"  # walk | walk-smoke | walk-finetune | walk-yaw | walk-heading
+MODE="${1:-}"  # walk | walk-smoke | walk-finetune | walk-heading
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WS_PARENT="$(cd "$ROOT/.." && pwd)"
 
@@ -62,28 +62,15 @@ case "$MODE" in
     # Use literals (not ${MAX_ITERS:-...}) so a leftover export cannot inflate the run.
     TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations 2000 --runner.log-interval 5 --runner.save-interval 100 --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS} --runner.hf-warmstart-model ${WARMSTART} --runner.hf-warmstart-policy True"
     ;;
-  walk-yaw)
-    # Kill CW yaw residual: augmented turns/mirrors + tighter ang-vel reward + wz curriculum.
-    FLAVOR="${HF_FLAVOR:-h200}"
-    TIMEOUT="${HF_TIMEOUT:-14h}"
-    SLOT_MIX_ARGS='--runner.slot-mix.motion 0.0 --runner.slot-mix.velocity 1.0'
-    MOTION_SRC="data/bones_walk_aug"
-    RUN_NAME="g1-velocity-bones-walk-yaw"
-    MODEL_REPO="${HF_MODEL_REPO:-alexis779/supermimic-g1-velocity-bones-walk-yaw}"
-    WARMSTART="${HF_WARMSTART_MODEL:-alexis779/supermimic-g1-velocity-bones-walk}"
-    JOB_NAME="supermimic-g1-bones-walk-yaw"
-    # Literals for max-iterations so a leftover MAX_ITERS export cannot inflate the run.
-    TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations 3000 --runner.log-interval 5 --runner.save-interval 100 --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS} --runner.hf-warmstart-model ${WARMSTART} --runner.hf-warmstart-policy True"
-    ;;
   walk-heading)
-    # Teach wz follow: reward tracks velocity_cmd (esp. yaw rate) + warmstart walk-yaw.
+    # Teach wz follow directly from the walk gait: command-tracking reward on the aug pack.
     FLAVOR="${HF_FLAVOR:-h200}"
     TIMEOUT="${HF_TIMEOUT:-14h}"
     SLOT_MIX_ARGS='--runner.slot-mix.motion 0.0 --runner.slot-mix.velocity 1.0'
     MOTION_SRC="data/bones_walk_aug"
     RUN_NAME="g1-velocity-bones-walk-heading"
     MODEL_REPO="${HF_MODEL_REPO:-alexis779/supermimic-g1-velocity-bones-walk-heading}"
-    WARMSTART="${HF_WARMSTART_MODEL:-alexis779/supermimic-g1-velocity-bones-walk-yaw}"
+    WARMSTART="${HF_WARMSTART_MODEL:-alexis779/supermimic-g1-velocity-bones-walk}"
     JOB_NAME="supermimic-g1-bones-walk-heading"
     # Stronger turn curriculum + quieter ang-z noise so wz_cmd is a clear learning signal.
     # Literals for max-iterations so a leftover MAX_ITERS export cannot inflate the run.
@@ -91,7 +78,7 @@ case "$MODE" in
     TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations 4000 --runner.log-interval 5 --runner.save-interval 100 --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS} --runner.hf-warmstart-model ${WARMSTART} --runner.hf-warmstart-policy True --runner.tasks.velocity.wz-zero-prob 0.25 --runner.tasks.velocity.wz-turn-prob 0.35 --runner.tasks.velocity.command-noise 0.5,0.5,0.2"
     ;;
   *)
-    echo "Unknown mode: $MODE (expected walk|walk-smoke|walk-finetune|walk-yaw|walk-heading)" >&2
+    echo "Unknown mode: $MODE (expected walk|walk-smoke|walk-finetune|walk-heading)" >&2
     exit 1
     ;;
 esac

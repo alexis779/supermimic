@@ -30,12 +30,10 @@ uv run src/supermimic/scripts/bootstrap_bones_walk_motions.py --download-tar --l
 # optional: omit --local-only to publish alexis779/supermimic-motions-bones-walk
 ./scripts/hf_jobs_train.sh walk          # velocity-only, a100-large
 
-# Yaw-drift fix: mirror + yaw-bent clips, then retrain with wz curriculum
+# Yaw-rate follow: mirror + yaw-bent clips, command-tracking reward, warmstart from walk
 uv run python -m supermimic.scripts.augment_bones_walk_motions \
   --src data/bones_walk --dst data/bones_walk_aug
-./scripts/hf_jobs_train.sh walk-yaw      # warmstart from bones-walk onto aug pack
-# Teach yaw-rate follow: reward tracks velocity_cmd (esp. wz)
-./scripts/hf_jobs_train.sh walk-heading  # warmstart from walk-yaw + cmd tracking reward
+./scripts/hf_jobs_train.sh walk-heading  # warmstart from bones-walk + cmd tracking reward
 # Probe open-loop yaw (wz=0 should not spin):
 MUJOCO_GL=egl uv run python -m supermimic.scripts.eval_yaw_tracking \
   --hf-model alexis779/supermimic-g1-velocity-bones-walk-heading \
