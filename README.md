@@ -21,13 +21,9 @@ git clone git@github.com:HybridRobotics/mjlab_research.git
 cd supermimic
 ```
 
-Motions and checkpoints use **Hugging Face Hub** (`HF_TOKEN`). Publish a starter motion dataset once:
+Motions and checkpoints use **Hugging Face Hub** (`HF_TOKEN`).
 
-```bash
-uv run src/supermimic/scripts/bootstrap_hf_motions.py --repo-id alexis779/supermimic-motions
-```
-
-For walk-only training from gated [BONES-SEED](https://huggingface.co/datasets/bones-studio/seed) (requires dataset access on the token):
+Walk training uses gated [BONES-SEED](https://huggingface.co/datasets/bones-studio/seed) (requires dataset access on the token):
 
 ```bash
 uv run src/supermimic/scripts/bootstrap_bones_walk_motions.py --download-tar --local-only
@@ -53,31 +49,20 @@ Available task IDs:
 - `SuperMimic-GenCoord-G1` — generalized coordinates representation
 - `SuperMimic-MaxCoord-G1` — maximal coordinates representation
 
-Train a world model and policy (velocity slot enabled example):
-
-```bash
-CUDA_VISIBLE_DEVICES=<GPU_ID> uv run src/supermimic/scripts/train.py \
-  SuperMimic-GenCoord-G1 \
-  --runner.run_name g1-velocity-azimuth \
-  --runner.slot-mix '{"motion": 0.5, "velocity": 0.5}' \
-  --hf-dataset alexis779/supermimic-motions \
-  --runner.hf-model-repo alexis779/supermimic-g1-velocity-azimuth
-```
-
-Or launch on Hugging Face Jobs:
+Launch walk training on Hugging Face Jobs:
 
 ```bash
 export HF_TOKEN=...
-./scripts/hf_jobs_train.sh smoke   # a10g-small
-./scripts/hf_jobs_train.sh full    # a100-large
+./scripts/hf_jobs_train.sh walk-heading
 ```
 
-Play back a trained model (azimuth Speed/Bearing UI by default):
+Play back the walk policy (azimuth Speed/Bearing UI by default):
 
 ```bash
 uv run src/supermimic/scripts/play.py \
   SuperMimic-GenCoord-G1 \
-  --hf-model alexis779/supermimic-g1-velocity-azimuth \
+  --hf-model alexis779/supermimic-g1-velocity-bones-walk-heading \
+  --motion-file data/bones_walk \
   --initial-task velocity \
   --command-mode azimuth
 ```

@@ -54,7 +54,7 @@ ActorCriticCfg = Annotated[
 @dataclass
 class SuperMimicRunnerCfg:
   run_name: str | None = None
-  hf_model_repo: str | None = "alexis779/supermimic-g1-velocity-azimuth"
+  hf_model_repo: str | None = None
   """HF Hub model repo for checkpoint upload. None disables upload."""
   hf_warmstart_model: str | None = None
   """Optional HF model id to warm-start the world model from."""

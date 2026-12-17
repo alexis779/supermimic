@@ -34,7 +34,7 @@ from supermimic.utils.hf_artifacts import (
 
 @dataclass
 class PlayConfig:
-  hf_model: str = "alexis779/supermimic-g1-velocity-azimuth"
+  hf_model: str = "alexis779/supermimic-g1-velocity-bones-walk-heading"
   """HF Hub model repo containing actor.pt / world_model.pt / run_config.json."""
   hf_dataset: str | None = "alexis779/supermimic-motions"
   motion_file: str | None = None

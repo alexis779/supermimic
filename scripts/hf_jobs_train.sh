@@ -2,7 +2,7 @@
 # Launch SuperMimic velocity-slot training on Hugging Face Jobs.
 set -euo pipefail
 
-MODE="${1:-smoke}"  # smoke | full | walk | walk-smoke | walk-finetune | walk-yaw | walk-heading
+MODE="${1:-}"  # walk | walk-smoke | walk-finetune | walk-yaw | walk-heading
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WS_PARENT="$(cd "$ROOT/.." && pwd)"
 
@@ -18,26 +18,16 @@ else
   exit 1
 fi
 
-if [[ -z "${HF_TOKEN:-}" ]]; then
-  echo "HF_TOKEN must be set" >&2
-  exit 1
-fi
-
 # CUDA toolkit image; uv will fetch CPython 3.13 for supermimic.
 IMAGE="${HF_JOB_IMAGE:-nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04}"
 
-SLOT_MIX_ARGS='--runner.slot-mix.motion 0.5 --runner.slot-mix.velocity 0.5'
-RUN_NAME="g1-velocity-azimuth-${MODE}"
-MODEL_REPO="${HF_MODEL_REPO:-alexis779/supermimic-g1-velocity-azimuth}"
-MOTION_SRC="data/motion.npz"
-JOB_NAME="supermimic-g1-velocity-${MODE}"
+SLOT_MIX_ARGS='--runner.slot-mix.motion 0.0 --runner.slot-mix.velocity 1.0'
+MOTION_SRC="data/bones_walk"
+RUN_NAME="g1-velocity-bones-walk"
+MODEL_REPO="${HF_MODEL_REPO:-alexis779/supermimic-g1-velocity-bones-walk-heading}"
+JOB_NAME="supermimic-g1-bones-walk"
 
 case "$MODE" in
-  smoke)
-    FLAVOR="${HF_FLAVOR:-a10g-small}"
-    TIMEOUT="${HF_TIMEOUT:-45m}"
-    TRAIN_ARGS="--num-envs 256 --runner.max-iterations 50 --runner.save-interval 25 --runner.log-interval 1 --runner.wm.batch-size 128 --runner.wm.num-batches 2 --runner.wm.horizon 8 --runner.policy.batch-size 128 --runner.policy.num-batches 1 --runner.policy.horizon 16 ${SLOT_MIX_ARGS}"
-    ;;
   walk-smoke)
     FLAVOR="${HF_FLAVOR:-a10g-small}"
     TIMEOUT="${HF_TIMEOUT:-45m}"
@@ -100,17 +90,16 @@ case "$MODE" in
     # command-noise must be one comma-separated token for the full train.py tyro parser.
     TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations 4000 --runner.log-interval 5 --runner.save-interval 100 --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS} --runner.hf-warmstart-model ${WARMSTART} --runner.hf-warmstart-policy True --runner.tasks.velocity.wz-zero-prob 0.25 --runner.tasks.velocity.wz-turn-prob 0.35 --runner.tasks.velocity.command-noise 0.5,0.5,0.2"
     ;;
-  full)
-    FLAVOR="${HF_FLAVOR:-a100-large}"
-    TIMEOUT="${HF_TIMEOUT:-6h}"
-    # Leaner than paper-scale so Jobs finish with real loss curves in a few hours.
-    TRAIN_ARGS="--num-envs ${NUM_ENVS:-1024} --runner.max-iterations ${MAX_ITERS:-2000} --runner.log-interval ${LOG_INTERVAL:-5} --runner.save-interval ${SAVE_INTERVAL:-100} --runner.wm.batch-size ${WM_BS:-512} --runner.wm.num-batches ${WM_NB:-4} --runner.policy.batch-size ${POL_BS:-512} --runner.policy.num-batches ${POL_NB:-2} ${SLOT_MIX_ARGS}"
-    ;;
   *)
-    echo "Unknown mode: $MODE (expected smoke|full|walk|walk-smoke|walk-finetune|walk-yaw|walk-heading)" >&2
+    echo "Unknown mode: $MODE (expected walk|walk-smoke|walk-finetune|walk-yaw|walk-heading)" >&2
     exit 1
     ;;
 esac
+
+if [[ -z "${HF_TOKEN:-}" ]]; then
+  echo "HF_TOKEN must be set" >&2
+  exit 1
+fi
 
 STAGE="${TMPDIR:-/tmp}/supermimic_hf_job_ws"
 rm -rf "$STAGE"
@@ -135,7 +124,7 @@ else
 fi
 
 DETACH_ARGS=()
-if [[ "${HF_DETACH:-1}" == "1" && "$MODE" != "smoke" && "$MODE" != "walk-smoke" ]]; then
+if [[ "${HF_DETACH:-1}" == "1" && "$MODE" != "walk-smoke" ]]; then
   DETACH_ARGS+=(--detach)
 fi
 # walk-finetune detaches by default like walk.
