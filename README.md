@@ -21,6 +21,25 @@ git clone git@github.com:HybridRobotics/mjlab_research.git
 cd supermimic
 ```
 
+Motions and checkpoints use **Hugging Face Hub** (`HF_TOKEN`).
+
+Walk training uses gated [BONES-SEED](https://huggingface.co/datasets/bones-studio/seed) (requires dataset access on the token):
+
+```bash
+uv run src/supermimic/scripts/bootstrap_bones_walk_motions.py --download-tar --local-only
+# optional: omit --local-only to publish alexis779/supermimic-motions-bones-walk
+./scripts/hf_jobs_train.sh walk          # velocity-only, a100-large
+
+# Yaw-rate follow: mirror + yaw-bent clips, command-tracking reward, warmstart from walk
+uv run python -m supermimic.scripts.augment_bones_walk_motions \
+  --src data/bones_walk --dst data/bones_walk_aug
+./scripts/hf_jobs_train.sh walk-heading  # warmstart from bones-walk + cmd tracking reward
+# Probe open-loop yaw (wz=0 should not spin):
+MUJOCO_GL=egl uv run python -m supermimic.scripts.eval_yaw_tracking \
+  --hf-model alexis779/supermimic-g1-velocity-bones-walk-heading \
+  --motion-file data/bones_walk_loop_demo.npz
+```
+
 ## Usage
 
 Available task IDs:
@@ -28,18 +47,28 @@ Available task IDs:
 - `SuperMimic-GenCoord-G1` — generalized coordinates representation
 - `SuperMimic-MaxCoord-G1` — maximal coordinates representation
 
-Train a world model and policy:
+Launch walk training on Hugging Face Jobs:
 
 ```bash
-CUDA_VISIBLE_DEVICES=<GPU_ID> uv run src/supermimic/scripts/train.py \
-  <TASK_ID> --runner.run_name <description>
+export HF_TOKEN=...
+./scripts/hf_jobs_train.sh walk-heading
 ```
 
-Play back a trained model:
+Play back the walk policy (azimuth Speed/Bearing UI by default):
 
 ```bash
 uv run src/supermimic/scripts/play.py \
-  <TASK_ID> --wandb-path <RUN_PATH>
+  SuperMimic-GenCoord-G1 \
+  --hf-model alexis779/supermimic-g1-velocity-bones-walk-heading \
+  --motion-file data/bones_walk \
+  --initial-task velocity \
+  --command-mode azimuth
+```
+
+Plot training losses from `metrics.jsonl`:
+
+```bash
+uv run src/supermimic/scripts/plot_metrics.py logs/.../metrics.jsonl --out loss_chart.png
 ```
 
 ## Acknowledgements
