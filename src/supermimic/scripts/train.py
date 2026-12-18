@@ -27,8 +27,8 @@ class TrainConfig:
   # Experiment & Environment
   num_envs: int = 4096
   device: str | None = None
-  hf_dataset: str | None = "alexis779/supermimic-motions"
-  """HF dataset id (or comma-separated ``repo:file`` specs) for motion.npz."""
+  hf_dataset: str | None = None
+  """HF dataset id (or comma-separated ``repo:file`` specs). Walk jobs pass a local pack."""
   motion_file: str | None = None
 
   @staticmethod

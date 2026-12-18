@@ -27,7 +27,7 @@ from supermimic.utils.hf_artifacts import (
 @dataclass
 class BenchmarkConfig:
   hf_model: str = "alexis779/supermimic-g1-velocity-bones-walk-heading"
-  hf_dataset: str | None = "alexis779/supermimic-motions"
+  hf_dataset: str | None = None
   task_id: str = "SuperMimic-GenCoord-G1"
   device: str | None = None
 

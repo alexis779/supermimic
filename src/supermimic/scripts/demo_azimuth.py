@@ -35,7 +35,7 @@ from supermimic.utils.hf_artifacts import (
 @dataclass
 class DemoConfig:
   hf_model: str = "alexis779/supermimic-g1-velocity-bones-walk-heading"
-  hf_dataset: str | None = "alexis779/supermimic-motions"
+  hf_dataset: str | None = None
   motion_file: str | None = None
   speed: float = 0.6
   bearing: float = 0.785398  # +45 deg
