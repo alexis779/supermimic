@@ -12,13 +12,12 @@ Install [uv](https://docs.astral.sh/uv/):
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-Clone both repos as siblings:
+Clone the repo and install its dependencies, including mjlab:
 
 ```bash
-mkdir supermimic_ws && cd supermimic_ws
 git clone git@github.com:HybridRobotics/supermimic.git
-git clone git@github.com:HybridRobotics/mjlab_research.git
 cd supermimic
+uv sync
 ```
 
 Motions and checkpoints use **Hugging Face Hub** (`HF_TOKEN`).

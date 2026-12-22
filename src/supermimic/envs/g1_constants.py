@@ -16,8 +16,17 @@ SIM_DT = 0.005
 DECIMATION = 4
 STEP_DT = SIM_DT * DECIMATION
 
-# supermimic/src/supermimic/envs/g1_constants.py -> robotics/
-G1_XML = Path(__file__).resolve().parents[4] / "mujoco_menagerie" / "unitree_g1" / "g1_mjlab.xml"
+def _g1_xml() -> Path:
+    """Capsule G1 model from the installed MuJoCo Menagerie package."""
+    import mujoco_menagerie
+
+    path = mujoco_menagerie.get("unitree_g1").xml("g1_mjlab")
+    if not path.is_file():
+        raise FileNotFoundError(f"G1 MJCF not found: {path}")
+    return path
+
+
+G1_XML = _g1_xml()
 
 ROOT_POS = (0.0, 0.0, 0.76)
 ROOT_QUAT = (1.0, 0.0, 0.0, 0.0)

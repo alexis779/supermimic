@@ -5,7 +5,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WS_PARENT="$(cd "$ROOT/.." && pwd)"
 GENESIS="$WS_PARENT/Genesis"
-XML="$WS_PARENT/mujoco_menagerie/unitree_g1/g1_mjlab.xml"
 BASE="$ROOT/logs/genesis/base-hf-iter4000"
 FLAVOR="${HF_FLAVOR:-a100-large}"
 TIMEOUT="${HF_TIMEOUT:-8h}"
@@ -24,16 +23,10 @@ if [[ ! -f "$BASE/actor.pt" || ! -f "$BASE/world_model.pt" || ! -f "$BASE/critic
   echo "Missing warm-start checkpoint in $BASE" >&2
   exit 1
 fi
-if [[ ! -f "$XML" ]]; then
-  echo "Missing $XML" >&2
-  exit 1
-fi
-
 STAGE="${TMPDIR:-/tmp}/supermimic_hf_genesis_heading_ws"
 PACK="${TMPDIR:-/tmp}/supermimic_hf_genesis_heading_tar"
 rm -rf "$STAGE" "$PACK"
-mkdir -p "$STAGE/supermimic/data" "$STAGE/supermimic/logs/genesis/base-hf-iter4000" \
-  "$STAGE/mujoco_menagerie/unitree_g1" "$PACK"
+mkdir -p "$STAGE/supermimic/data" "$STAGE/supermimic/logs/genesis/base-hf-iter4000" "$PACK"
 rsync -a --delete \
   --exclude '.venv' --exclude 'logs' --exclude '.git' --exclude 'data' \
   "$ROOT/" "$STAGE/supermimic/"
@@ -43,8 +36,6 @@ rsync -a --delete \
 rsync -a --delete "$ROOT/data/bones_walk_aug/" "$STAGE/supermimic/data/bones_walk_aug/"
 rsync -a "$BASE/actor.pt" "$BASE/critic.pt" "$BASE/world_model.pt" \
   "$STAGE/supermimic/logs/genesis/base-hf-iter4000/"
-# The MJCF loads meshes from the sibling assets directory.
-rsync -a "$WS_PARENT/mujoco_menagerie/unitree_g1/" "$STAGE/mujoco_menagerie/unitree_g1/"
 # One archive. Copying tens of thousands of small files off the job mount stalls with no log.
 tar -C "$STAGE" -cf "$PACK/genesis_heading.tar" .
 
@@ -74,7 +65,7 @@ echo "[INFO] Submitting Genesis heading job flavor=$FLAVOR timeout=$TIMEOUT repo
     source /tmp/venv/bin/activate
     uv pip install torch --index-url https://download.pytorch.org/whl/cu124
     uv pip install -e /tmp/ws/Genesis
-    uv pip install rsl-rl-lib tensordict huggingface_hub
+    uv pip install rsl-rl-lib tensordict huggingface_hub mujoco-menagerie
     nvidia-smi || true
     python -c 'import torch; print(\"cuda\", torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else None)'
     cd /tmp/ws/supermimic

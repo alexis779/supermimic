@@ -4,21 +4,6 @@ set -euo pipefail
 
 MODE="${1:-}"  # walk | walk-smoke | walk-finetune | walk-heading
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WS_PARENT="$(cd "$ROOT/.." && pwd)"
-
-# Prefer sibling mjlab_research; fall back to bind-mounted / known paths.
-if [[ -d "$WS_PARENT/mjlab_research" ]]; then
-  MJLAB="$WS_PARENT/mjlab_research"
-elif [[ -d "$WS_PARENT/mjlab" ]]; then
-  MJLAB="$WS_PARENT/mjlab"
-elif [[ -d /home/ubuntu/ws/mjlab_research ]]; then
-  MJLAB=/home/ubuntu/ws/mjlab_research
-elif [[ -d /mjlab_research ]]; then
-  MJLAB=/mjlab_research
-else
-  echo "Expected mjlab_research sibling next to supermimic" >&2
-  exit 1
-fi
 
 # CUDA toolkit image; uv will fetch CPython 3.13 for supermimic.
 IMAGE="${HF_JOB_IMAGE:-nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04}"
@@ -96,9 +81,6 @@ mkdir -p "$STAGE"
 rsync -a --delete \
   --exclude '.venv' --exclude 'logs' --exclude '.git' --exclude 'data' \
   "$ROOT/" "$STAGE/supermimic/"
-rsync -a --delete \
-  --exclude '.venv' --exclude '.git' \
-  "$MJLAB/" "$STAGE/mjlab_research/"
 
 # Bake converted motion so the Job does not depend on dataset download at boot.
 mkdir -p "$STAGE/supermimic/data"
