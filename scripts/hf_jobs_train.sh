@@ -9,6 +9,8 @@ WS_PARENT="$(cd "$ROOT/.." && pwd)"
 # Prefer sibling mjlab_research; fall back to bind-mounted / known paths.
 if [[ -d "$WS_PARENT/mjlab_research" ]]; then
   MJLAB="$WS_PARENT/mjlab_research"
+elif [[ -d "$WS_PARENT/mjlab" ]]; then
+  MJLAB="$WS_PARENT/mjlab"
 elif [[ -d /home/ubuntu/ws/mjlab_research ]]; then
   MJLAB=/home/ubuntu/ws/mjlab_research
 elif [[ -d /mjlab_research ]]; then

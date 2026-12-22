@@ -31,10 +31,7 @@ from supermimic.tasks.task_spec import (
   build_actor_obs_td,
   resolve_task_specs,
 )
-from supermimic.utils.helpers import (
-  extract_action_scale_offset,
-  unpack_obs_dims,
-)
+from supermimic.utils.helpers import unpack_obs_dims
 from supermimic.utils.logger import Logger
 from supermimic.utils.hf_artifacts import (
   download_model_dir,
@@ -142,7 +139,10 @@ def build_world_model(
     f"[INFO] Sim Context: {sim_ctx_dim} dim ({[s.name for s in sim_context.specs]})"
   )
 
-  default_joint_pos = env.unwrapped.scene["robot"].data.default_joint_pos[0].to(device)
+  from supermimic.envs.mujoco import MjlabPhysics
+
+  physics = MjlabPhysics(env.unwrapped)
+  default_joint_pos = physics.default_joint_pos().to(device)
   representation = create_representation(
     cfg.representation,
     num_full_state,
@@ -161,7 +161,7 @@ def build_world_model(
     f"pred={representation.prediction_dim})"
   )
 
-  action_scale, action_offset = extract_action_scale_offset(env)
+  action_scale, action_offset = physics.action_scale(), physics.action_offset()
   dynamics = Dynamics(
     representation,
     num_actions,
@@ -263,7 +263,10 @@ class SuperMimicRunner:
     )
 
   def _init_common(self) -> None:
+    from supermimic.envs.mujoco import MjlabPhysics
+
     wm = build_world_model(self.cfg, self.env, self.device)
+    self._physics = MjlabPhysics(self.env.unwrapped)
     self._wm = wm
     self._representation = wm.representation
     self._dynamics = wm.dynamics
@@ -543,7 +546,7 @@ class SuperMimicRunner:
   def step(self) -> int:
     with torch.inference_mode():
       obs = self.env.get_observations()
-      curr_states = obs["full_state"].to(self.device)
+      curr_states = self._physics.full_state().to(self.device)
       sim_actor_obs = obs["actor"].to(self.device)
 
       # Pre-step frames; env.step() advances time_steps in place.
@@ -551,7 +554,7 @@ class SuperMimicRunner:
 
       rep_state = self._representation.represent(curr_states)
       aux_state = self._representation.extract_aux_state(curr_states)
-      sim_ctx = self._sim_context.read(self.env.unwrapped)
+      sim_ctx = self._sim_context.read(self._physics)
       actor_td = self._build_sim_obs_td(
         rep_state, aux_state, sim_actor_obs, motion_times, sim_ctx
       )

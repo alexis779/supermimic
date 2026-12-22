@@ -13,6 +13,7 @@ from mjlab.tasks.tracking.config.g1.env_cfgs import unitree_g1_flat_tracking_env
 from mjlab.tasks.tracking.mdp.commands import MotionCommand
 from mjlab.utils.noise import UniformNoiseCfg as Unoise
 
+from supermimic.envs.mujoco import gencoord_state_terms
 from supermimic.representations import (
   PROPRIO_NOISE_HALF_WIDTHS,
   assemble_anchor_window,
@@ -23,25 +24,24 @@ from supermimic.representations import (
 _DEFAULT_ASSET_CFG = SceneEntityCfg("robot")
 
 
-def _make_asset_obs_fn(attr_name: str, *, subtract_origins: bool = False):
-  """Factory for observation terms that read a single asset data attribute."""
+def _gencoord_term(name: str):
+  """Observation term for one column of :func:`gencoord_state_terms`."""
 
   def fn(
     env: ManagerBasedRlEnv, asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG
   ) -> torch.Tensor:
-    asset = env.scene[asset_cfg.name]
-    val = getattr(asset.data, attr_name)
-    return val - env.scene.env_origins if subtract_origins else val
+    del asset_cfg
+    return gencoord_state_terms(env)[name]
 
   return fn
 
 
-root_pos = _make_asset_obs_fn("root_link_pos_w", subtract_origins=True)
-root_ori = _make_asset_obs_fn("root_link_quat_w")
-root_lin_vel = _make_asset_obs_fn("root_link_lin_vel_w")
-root_ang_vel = _make_asset_obs_fn("root_link_ang_vel_w")
-joint_pos = _make_asset_obs_fn("joint_pos")
-joint_vel = _make_asset_obs_fn("joint_vel")
+root_pos = _gencoord_term("root_pos")
+root_ori = _gencoord_term("root_ori")
+root_lin_vel = _gencoord_term("root_lin_vel")
+root_ang_vel = _gencoord_term("root_ang_vel")
+joint_pos = _gencoord_term("joint_pos")
+joint_vel = _gencoord_term("joint_vel")
 
 
 # ---------------------------------------------------------------------------

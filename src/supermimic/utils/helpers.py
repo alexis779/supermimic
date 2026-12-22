@@ -14,18 +14,12 @@ from mjlab.utils.lab_api.math import matrix_from_quat, quat_mul
 def extract_action_scale_offset(env: object) -> tuple[torch.Tensor, torch.Tensor]:
   """Extract action scale and default offset from an env's action manager.
 
-  Returns 1-D tensors (squeezed to a single row if batched).
+  The action-manager read lives on :class:`supermimic.envs.mujoco.MjlabPhysics`.
+  Returns tensors squeezed to a single row when the manager stores a batch.
   """
-  action_manager = env.unwrapped.action_manager
-  action_term = action_manager.get_term(action_manager.active_terms[0])
-  device = env.unwrapped.device
-  scale = action_term.scale.to(device).float()
-  if scale.dim() > 1:
-    scale = scale[0:1]
-  offset = action_term._offset.to(device).float()
-  if offset.dim() > 1:
-    offset = offset[0:1]
-  return scale, offset
+  from supermimic.envs.mujoco import action_scale_offset
+
+  return action_scale_offset(env)
 
 
 def matrix_to_quat(rot_mat: torch.Tensor) -> torch.Tensor:
