@@ -13,6 +13,7 @@ import torch
 from tensordict import TensorDict
 
 from supermimic.tasks.task_spec import TaskSpec, build_actor_obs_td
+from supermimic.utils.tracking_reward import TRACKING_REWARD_MAX_POSITIVE_WEIGHT
 
 if TYPE_CHECKING:
   from mjlab.rl import RslRlVecEnvWrapper
@@ -45,10 +46,8 @@ class WorldModelEnv:
     self.task_specs = task_specs
     self.history_length = history_length
 
-    # Analytic per-step reward ceiling: positive tracking-reward weights, dt-scaled.
-    self.max_step_reward = env.unwrapped.step_dt * sum(
-      term.weight for term in env.cfg.rewards.values() if term.weight > 0.0
-    )
+    # Analytic per-step reward ceiling from WM ``tracking_reward`` positive weights.
+    self.max_step_reward = env.unwrapped.step_dt * TRACKING_REWARD_MAX_POSITIVE_WEIGHT
 
     # Reference-motion buffers.
     motion_cmd = env.unwrapped.command_manager.get_term("motion")
@@ -91,6 +90,8 @@ class WorldModelEnv:
     )
     self.joint_state = self.representation.joint_state(self.rep_state)
     term_prob = self._compute_term_prob(self.aux_state, *self._ref_body_state[:2])
+    # Velocity goal shown to the actor this step (before the clip advances).
+    velocity_cmd = self._task_goal_obs.get("velocity")
     rewards = self.representation.compute_wm_reward_from_reference(
       self.rep_state,
       self.aux_state,
@@ -98,6 +99,7 @@ class WorldModelEnv:
       actions,
       self.last_actions,
       *self._ref_body_state,
+      velocity_cmd=velocity_cmd,
     )
     self.last_actions = actions
 

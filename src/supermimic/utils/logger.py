@@ -5,11 +5,12 @@ import time
 from collections import deque
 
 import torch
-import wandb
+import json
+from pathlib import Path
 
 
 class Logger:
-  """Episode statistics of the real env, logged as one W&B row and one console
+  """Episode statistics of the real env, logged as one metrics.jsonl row and one console
   block per log call."""
 
   def __init__(
@@ -18,11 +19,13 @@ class Logger:
     num_envs: int,
     max_episode_length: int,
     device: str,
+    metrics_path: Path | None = None,
   ) -> None:
     self.run_name = run_name
     self.num_envs = num_envs
     self.max_episode_length = max_episode_length
     self.device = device
+    self.metrics_path = metrics_path
 
     self.tot_timesteps = 0
     self.tot_time = 0.0
@@ -37,6 +40,12 @@ class Logger:
     self.cur_episode_length = torch.zeros(
       self.num_envs, dtype=torch.float, device=self.device
     )
+
+  def set_metrics_path(self, path: Path) -> None:
+    self.metrics_path = path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+      path.touch()
 
   def process_env_step(
     self,
@@ -177,7 +186,10 @@ class Logger:
       row["Train/mean_reward"] = statistics.mean(self.rewbuffer)
       row["Train/mean_episode_length"] = statistics.mean(self.lenbuffer)
     row |= {k if "/" in k else f"Episode/{k}": v for k, v in extras.items()}
-    wandb.log(row, step=it)
+    row = {"step": it, **{k: float(v) for k, v in row.items()}}
+    if self.metrics_path is not None:
+      with self.metrics_path.open("a") as f:
+        f.write(json.dumps(row) + "\n")
     print(
       self._build_console_log(
         it,

@@ -301,6 +301,10 @@ class StateRepresentation(nn.Module, ABC):
 
   def bind(self, env: ManagerBasedRlEnv, sim_context: SimContext) -> None:
     """Resolve env-dependent state needed by the reward and the proprio sensor."""
+    limits = getattr(env, "soft_joint_limits", None)
+    if callable(limits):
+      self._soft_joint_pos_limits = limits()
+      return
     self._soft_joint_pos_limits = env.scene["robot"].data.soft_joint_pos_limits[0]
 
   @abstractmethod
@@ -418,12 +422,16 @@ class StateRepresentation(nn.Module, ABC):
     target_body_quat_w: torch.Tensor,
     target_body_lin_vel_w: torch.Tensor,
     target_body_ang_vel_w: torch.Tensor,
+    velocity_cmd: torch.Tensor | None = None,
   ) -> torch.Tensor:
     """Per-env scalar reward used for WM-env rollouts.
 
     ``action``/``last_action`` are raw policy outputs (pre-scale/offset), as the
     replay buffer stores them; :class:`supermimic.models.Dynamics` is the sole
     place the raw→proc transform is applied.
+
+    Optional ``velocity_cmd`` (body-frame ``[vx, vy, wz]``) enables command
+    tracking terms in ``tracking_reward``.
     """
     return tracking_reward(
       next_aux_state,
@@ -437,6 +445,7 @@ class StateRepresentation(nn.Module, ABC):
       target_body_ang_vel_w,
       self._soft_joint_pos_limits,
       self.dt,
+      velocity_cmd=velocity_cmd,
     )
 
   @abstractmethod
@@ -476,7 +485,11 @@ class GenCoordRepresentation(StateRepresentation):
 
   def bind(self, env: ManagerBasedRlEnv, sim_context: SimContext) -> None:
     super().bind(env, sim_context)
-    self.fk = env.command_manager.get_term("motion").motion.fk
+    # A physics env has no motion command. The collector assigns ``fk`` after bind.
+    command_manager = getattr(env, "command_manager", None)
+    if command_manager is None:
+      return
+    self.fk = command_manager.get_term("motion").motion.fk
 
   def represent(self, full_state: torch.Tensor) -> torch.Tensor:
     flat = full_state.reshape(-1, self.full_state_dim)

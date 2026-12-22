@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
@@ -9,7 +10,6 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 import torch
 import tyro
-import wandb
 from tensordict import TensorDict
 
 from supermimic.envs.world_model_env import WorldModelEnv, sample_start
@@ -31,12 +31,13 @@ from supermimic.tasks.task_spec import (
   build_actor_obs_td,
   resolve_task_specs,
 )
-from supermimic.utils.helpers import (
-  extract_action_scale_offset,
-  unpack_obs_dims,
-)
+from supermimic.utils.helpers import unpack_obs_dims
 from supermimic.utils.logger import Logger
-from supermimic.utils.wandb_artifacts import download_model_dir, log_model_artifact
+from supermimic.utils.hf_artifacts import (
+  download_model_dir,
+  stage_checkpoint_dir,
+  upload_model_dir,
+)
 
 if TYPE_CHECKING:
   from mjlab.rl import RslRlVecEnvWrapper
@@ -49,9 +50,14 @@ ActorCriticCfg = Annotated[
 
 @dataclass
 class SuperMimicRunnerCfg:
-  wandb_project: str = "supermimic"
   run_name: str | None = None
-  wandb_run_path: str | None = None
+  hf_model_repo: str | None = None
+  """HF Hub model repo for checkpoint upload. None disables upload."""
+  hf_warmstart_model: str | None = None
+  """Optional HF model id to warm-start the world model from."""
+  hf_warmstart_policy: bool = False
+  """If true with ``hf_warmstart_model``, also load ``actor.pt`` (and ``critic.pt``
+  when present) so walk finetunes keep the prior gait while reward changes."""
   headless: bool = True
   buffer_size: int = 1000
   representation: str = "gencoord"  # "gencoord" or "maxcoord"
@@ -133,7 +139,10 @@ def build_world_model(
     f"[INFO] Sim Context: {sim_ctx_dim} dim ({[s.name for s in sim_context.specs]})"
   )
 
-  default_joint_pos = env.unwrapped.scene["robot"].data.default_joint_pos[0].to(device)
+  from supermimic.envs.mujoco import MjlabPhysics
+
+  physics = MjlabPhysics(env.unwrapped)
+  default_joint_pos = physics.default_joint_pos().to(device)
   representation = create_representation(
     cfg.representation,
     num_full_state,
@@ -152,7 +161,7 @@ def build_world_model(
     f"pred={representation.prediction_dim})"
   )
 
-  action_scale, action_offset = extract_action_scale_offset(env)
+  action_scale, action_offset = physics.action_scale(), physics.action_offset()
   dynamics = Dynamics(
     representation,
     num_actions,
@@ -193,12 +202,11 @@ def build_actor(
   ).to(device)
 
 
-def load_wandb_checkpoint(wandb_run_path: str, wm: WorldModel, device: str) -> None:
-  """Warm-start ``wm`` from another W&B run's world-model bundle."""
-  print(f"[INFO] Loading World Model from W&B: {wandb_run_path}")
-  run = wandb.Api().run(wandb_run_path)
+def load_hf_checkpoint(model_id: str, wm: WorldModel, device: str) -> None:
+  """Warm-start ``wm`` from an HF Hub model repo's world-model bundle."""
+  print(f"[INFO] Loading World Model from HF: {model_id}")
   wm.load_bundle(
-    torch.load(download_model_dir(run) / "world_model.pt", map_location=device)
+    torch.load(download_model_dir(model_id) / "world_model.pt", map_location=device)
   )
 
 
@@ -235,13 +243,13 @@ class SuperMimicRunner:
     env: RslRlVecEnvWrapper,
     cfg: SuperMimicRunnerCfg,
     task_id: str,
-    registry_name: str | None = None,
+    hf_dataset: str | None = None,
     device: str = "cuda:0",
   ):
     self.env = env
     self.cfg = cfg
     self.task_id = task_id
-    self.registry_name = registry_name
+    self.hf_dataset = hf_dataset
     self.device = device
 
     self._init_common()
@@ -255,7 +263,10 @@ class SuperMimicRunner:
     )
 
   def _init_common(self) -> None:
+    from supermimic.envs.mujoco import MjlabPhysics
+
     wm = build_world_model(self.cfg, self.env, self.device)
+    self._physics = MjlabPhysics(self.env.unwrapped)
     self._wm = wm
     self._representation = wm.representation
     self._dynamics = wm.dynamics
@@ -263,8 +274,8 @@ class SuperMimicRunner:
     self._num_goals = wm.num_goals
     self._num_actions = wm.num_actions
 
-    if self.cfg.wandb_run_path is not None:
-      load_wandb_checkpoint(self.cfg.wandb_run_path, wm, self.device)
+    if self.cfg.hf_warmstart_model is not None:
+      load_hf_checkpoint(self.cfg.hf_warmstart_model, wm, self.device)
 
     self.action_manager = self.env.unwrapped.action_manager
     self.motion_cmd = self.env.unwrapped.command_manager.get_term("motion")
@@ -392,42 +403,42 @@ class SuperMimicRunner:
     print(f"[INFO] Logging to {log_dir}")
     return log_dir
 
-  def _init_wandb(self, log_dir: Path) -> None:
-    """Initialize the W&B run and link the registry artifacts."""
-    wandb_config = {
+  def _init_logging(self, log_dir: Path) -> None:
+    """Persist run config and open metrics.jsonl for this training run."""
+    self._run_config = {
       "env_cfg": asdict(self.env.cfg),
       "runner_cfg": asdict(self.cfg),
+      "task_id": self.task_id,
+      "hf_dataset": self.hf_dataset,
     }
-
-    default_name = f"{self.task_id}-{log_dir.name}"
-    wandb.init(
-      project=self.cfg.wandb_project,
-      name=self.cfg.run_name or default_name,
-      config=wandb_config,
+    (log_dir / "run_config.json").write_text(
+      json.dumps(self._run_config, indent=2, default=str)
     )
-
-    if self.registry_name:
-      api = wandb.Api()
-      for name in self.registry_name.split(","):
-        name = name.strip()
-        if ":" not in name:
-          name = name + ":latest"
-        print(f"[INFO] Linking registry artifact: {name}")
-        artifact = api.artifact(name)
-        wandb.run.use_artifact(artifact)
+    self.logger.set_metrics_path(log_dir / "metrics.jsonl")
+    print(f"[INFO] Metrics -> {log_dir / 'metrics.jsonl'}")
 
   def _cleanup(self) -> None:
-    """Close environment and finish W&B run."""
+    """Close environment."""
     env_close_fn = getattr(self.env, "close", None)
     if env_close_fn:
       env_close_fn()
-    wandb.finish()
 
   def _init_policy(self) -> None:
     actor = build_actor(self.cfg, self._wm, self.device)
+    # Slot mix may zero out a task (e.g. motion=0, velocity=1), but WorldModelEnv
+    # still needs the full ordered task list with motion first for reference goals
+    # / latent-BC targets. Routing is controlled only by actor.slot_mix.
+    self._all_task_specs = list(actor.task_specs)
     self._active_task_specs = [
-      ts for ts in actor.task_specs if self.cfg.slot_mix.get(ts.name, 0.0) > 0.0
+      ts for ts in self._all_task_specs if self.cfg.slot_mix.get(ts.name, 0.0) > 0.0
     ]
+    if not self._active_task_specs:
+      raise ValueError(
+        f"slot_mix leaves no active tasks: {self.cfg.slot_mix}; at least one "
+        "fraction must be > 0"
+      )
+    if self._all_task_specs[0].name != "motion":
+      raise ValueError("actor.task_specs[0] must be the motion task")
 
     print("[INFO] Sim slot ranges:")
     for ts, (lo, hi) in zip(
@@ -445,13 +456,27 @@ class SuperMimicRunner:
       output_dim=1,
     ).to(self.device)
 
+    if self.cfg.hf_warmstart_model is not None and self.cfg.hf_warmstart_policy:
+      model_dir = download_model_dir(self.cfg.hf_warmstart_model)
+      actor_path = model_dir / "actor.pt"
+      print(f"[INFO] Loading actor from HF: {self.cfg.hf_warmstart_model}")
+      actor.load_state_dict(
+        torch.load(actor_path, map_location=self.device, weights_only=False)
+      )
+      critic_path = model_dir / "critic.pt"
+      if critic_path.is_file():
+        print(f"[INFO] Loading critic from HF: {self.cfg.hf_warmstart_model}")
+        critic.load_state_dict(
+          torch.load(critic_path, map_location=self.device, weights_only=False)
+        )
+
     policy_cfg = self.cfg.policy
 
     self.wm_env = WorldModelEnv(
       dynamics=self._dynamics,
       representation=self._representation,
       env=self.env,
-      task_specs=self._active_task_specs,
+      task_specs=self._all_task_specs,
       history_length=self.cfg.history_length,
       termination_softness=self.cfg.termination_softness,
     )
@@ -486,9 +511,11 @@ class SuperMimicRunner:
       sim_actor_obs=sim_actor_obs if proprio else None,
       noisy=proprio,
     )
+    # Emit goals for every task (including zero-mix slots) so latent-BC can
+    # still read the motion/anchor goal when velocity owns the full batch.
     goals = {
       ts.name: ts.extract_training_goal(self.motion, motion_times, aux_state)
-      for ts in self._active_task_specs
+      for ts in self._all_task_specs
     }
     return build_actor_obs_td(goals, self._collection_history(sensor))
 
@@ -519,7 +546,7 @@ class SuperMimicRunner:
   def step(self) -> int:
     with torch.inference_mode():
       obs = self.env.get_observations()
-      curr_states = obs["full_state"].to(self.device)
+      curr_states = self._physics.full_state().to(self.device)
       sim_actor_obs = obs["actor"].to(self.device)
 
       # Pre-step frames; env.step() advances time_steps in place.
@@ -527,7 +554,7 @@ class SuperMimicRunner:
 
       rep_state = self._representation.represent(curr_states)
       aux_state = self._representation.extract_aux_state(curr_states)
-      sim_ctx = self._sim_context.read(self.env.unwrapped)
+      sim_ctx = self._sim_context.read(self._physics)
       actor_td = self._build_sim_obs_td(
         rep_state, aux_state, sim_actor_obs, motion_times, sim_ctx
       )
@@ -573,7 +600,7 @@ class SuperMimicRunner:
 
   def run(self) -> None:
     log_dir = self._create_log_dir()
-    self._init_wandb(log_dir)
+    self._init_logging(log_dir)
 
     self.env.reset()
     self._seed_sim_history()
@@ -648,8 +675,7 @@ class SuperMimicRunner:
         num_collected_steps = 0
 
       if step % self.cfg.save_interval == 0:
-        assert wandb.run is not None  # _init_wandb ran before the loop
-        # The previous version must be logged before its files are overwritten.
+        # The previous upload must finish before its staged files are overwritten.
         if upload is not None:
           upload.result()
         world_model_path = str(log_dir / "world_model.pt")
@@ -667,14 +693,26 @@ class SuperMimicRunner:
           self._representation.actor_obs_mode == "proprio"
           and self.motion.time_step_total <= 15_000
         ):
+          run_name = self.cfg.run_name or f"{self.task_id}-{log_dir.name}"
           checkpoint_files += export_actor_as_onnx(
             actor=self.policy_learner.actor,
             env=self.env.unwrapped,
             path=str(log_dir),
-            run_name=wandb.run.name,
+            run_name=run_name,
             term_widths=self._representation.proprio_term_widths(self._num_actions),
           )
-        upload = uploader.submit(log_model_artifact, checkpoint_files)
+        if self.cfg.hf_model_repo:
+
+          def _upload(files=checkpoint_files, cfg=self._run_config):
+            try:
+              stage = stage_checkpoint_dir(log_dir, files, run_config=cfg)
+              upload_model_dir(stage, self.cfg.hf_model_repo)
+            except Exception as e:
+              print(
+                f"[WARN] HF checkpoint upload failed: {type(e).__name__}: {e}"
+              )
+
+          upload = uploader.submit(_upload)
 
     uploader.shutdown()
     self._cleanup()

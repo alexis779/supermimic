@@ -11,6 +11,9 @@ from supermimic.tasks.task_spec import (
   TasksCfg,
   make_velocity_task,
   resolve_task_specs,
+  cross_track_error_from_pose,
+  speed_bearing_to_twist,
+  yaw_from_quat,
 )
 from tests.conftest import identity_aux
 
@@ -145,6 +148,43 @@ class TestCommandNoise:
     assert cmd[:, 2].min() >= -1.0 and cmd[:, 2].max() <= 1.0
 
 
+class TestWzCurriculum:
+  def test_wz_zero_prob_forces_zero_yaw_rate(self):
+    motion = FakeMotion(torch.zeros(2, 3), torch.zeros(2, 3))
+    task = make_velocity_task(
+      lin_vel_x_range=(-10.0, 10.0),
+      lin_vel_y_range=(-10.0, 10.0),
+      ang_vel_z_range=(-10.0, 10.0),
+      window_frames=0,
+      command_noise=(0.0, 0.0, 0.0),
+      wz_zero_prob=1.0,
+      wz_turn_prob=0.0,
+    )
+    # Nonzero reference wz should be cleared.
+    motion.root_ang_vel_w[0] = torch.tensor([0.0, 0.0, 0.9])
+    cmd = task.extract_training_goal(motion, torch.zeros(32, dtype=torch.long), identity_aux(32))
+    assert torch.allclose(cmd[:, 2], torch.zeros(32), atol=1e-6)
+
+  def test_wz_turn_prob_samples_configured_rates(self):
+    motion = FakeMotion(torch.zeros(2, 3), torch.zeros(2, 3))
+    rates = (-0.4, 0.4)
+    task = make_velocity_task(
+      lin_vel_x_range=(-10.0, 10.0),
+      lin_vel_y_range=(-10.0, 10.0),
+      ang_vel_z_range=(-10.0, 10.0),
+      window_frames=0,
+      command_noise=(0.0, 0.0, 0.0),
+      wz_zero_prob=0.0,
+      wz_turn_prob=1.0,
+      wz_turn_rates=rates,
+    )
+    cmd = task.extract_training_goal(motion, torch.zeros(64, dtype=torch.long), identity_aux(64))
+    for v in cmd[:, 2].tolist():
+      assert any(abs(v - r) < 1e-5 for r in rates)
+    assert len(set(round(v, 5) for v in cmd[:, 2].tolist())) >= 1
+
+
+
 class TestInferenceHelpers:
   def test_build_inference_goal_obs_is_identity(self):
     """Raw goal is already body-frame; build_obs is a passthrough."""
@@ -165,3 +205,49 @@ class TestResolveTaskSpecs:
     assert specs[0].goal_dim == 57
     assert specs[1].goal_dim == 3
     assert specs[1].raw_goal_dim == 3
+
+
+class TestAzimuthTwist:
+  def test_zero_error_gives_zero_yaw_rate(self):
+    speed = torch.tensor([0.8])
+    bearing = torch.tensor([0.0])
+    yaw = torch.tensor([0.0])
+    twist = speed_bearing_to_twist(speed, bearing, yaw, heading_control_stiffness=0.5)
+    assert twist.shape == (1, 3)
+    assert torch.allclose(twist[0], torch.tensor([0.8, 0.0, 0.0]), atol=1e-5)
+
+  def test_heading_error_produces_clamped_yaw_rate(self):
+    speed = torch.tensor([1.0])
+    bearing = torch.tensor([math.pi])
+    yaw = torch.tensor([0.0])
+    twist = speed_bearing_to_twist(
+      speed,
+      bearing,
+      yaw,
+      heading_control_stiffness=0.5,
+      ang_vel_z_range=(-0.5, 0.5),
+    )
+    # wrap(pi - 0)=pi; 0.5*pi > 0.5 so clamps to 0.5
+    assert torch.allclose(twist[0], torch.tensor([1.0, 0.0, 0.5]), atol=1e-5)
+
+  def test_yaw_from_identity_quat(self):
+    quat = torch.tensor([[1.0, 0.0, 0.0, 0.0]])
+    yaw = yaw_from_quat(quat)
+    assert torch.allclose(yaw, torch.tensor([0.0]), atol=1e-5)
+
+
+  def test_cross_track_steers_back_to_path(self):
+    speed = torch.tensor([1.0])
+    bearing = torch.tensor([0.0])  # +X
+    yaw = torch.tensor([0.0])
+    # Robot left of path (y>0) → Unitree err = -y < 0 → negative wz (turn right)
+    err = cross_track_error_from_pose(
+      torch.tensor([[0.0, 0.5]]),
+      torch.tensor([[0.0, 0.0]]),
+      bearing,
+    )
+    assert torch.allclose(err, torch.tensor([-0.5]), atol=1e-5)
+    twist = speed_bearing_to_twist(
+      speed, bearing, yaw, cross_track_error=err, cross_track_stiffness=0.3
+    )
+    assert float(twist[0, 2]) < 0.0
