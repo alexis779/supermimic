@@ -11,6 +11,7 @@ from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 
 import supermimic.tasks  # noqa: F401
+from supermimic.envs.mjlab_motion import install_motion_loader_patch
 from supermimic.runners.supermimic_runner import SuperMimicRunner, SuperMimicRunnerCfg
 from supermimic.scripts.train_utils import (
   create_env,
@@ -57,6 +58,7 @@ def main() -> None:
   )
 
   device = setup_device(args.device)
+  install_motion_loader_patch()
   print(f"[INFO] Loading environment: {chosen_task}")
 
   if args.motion_file:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 
-from supermimic.utils.tracking_reward import tracking_reward
+from supermimic.utils.tracking_reward import tracking_reward, tracking_reward_terms
 
 NUM_BODIES = 14
 NUM_JOINTS = 29
@@ -180,3 +180,29 @@ def test_hip_pos_deviation_lowers_reward() -> None:
   leaned[:, 2] = -0.25
   leaned_r = tracking_reward(**{**args, "joint_state": leaned})
   assert float((upright - leaned_r).mean()) > 0.005
+
+
+def test_reward_terms_sum_to_tracking_reward() -> None:
+  """Logged term contributions must reconstruct the scalar training reward."""
+  args = _base_args()
+  cmd = torch.tensor([[0.6, 0.0, 0.2]]).expand(args["aux_state"].shape[0], 3)
+  total = tracking_reward(**args, velocity_cmd=cmd)
+  terms = tracking_reward_terms(**args, velocity_cmd=cmd)
+  parts = (
+    terms["root_pos"]
+    + terms["root_ori"]
+    + terms["body_pos"]
+    + terms["body_ori"]
+    + terms["body_lin_vel"]
+    + terms["body_ang_vel"]
+    + terms["cmd_lin_vel"]
+    + terms["cmd_yaw_rate"]
+    + terms["cmd_heading"]
+    + terms["waist_roll"]
+    + terms["hip_pos"]
+    + terms["torso_upright"]
+    + terms["action_rate"]
+    + terms["joint_limit"]
+  )
+  assert torch.allclose(parts, terms["total"])
+  assert torch.allclose(terms["total"], total)
