@@ -33,6 +33,7 @@ from supermimic.tasks.task_spec import (
 )
 from supermimic.utils.helpers import unpack_obs_dims
 from supermimic.utils.logger import Logger
+from supermimic.utils.reward_log import RewardLog, reward_terms_from_state
 from supermimic.utils.hf_artifacts import (
   download_model_dir,
   stage_checkpoint_dir,
@@ -280,6 +281,12 @@ class SuperMimicRunner:
     self.action_manager = self.env.unwrapped.action_manager
     self.motion_cmd = self.env.unwrapped.command_manager.get_term("motion")
     self.motion = self.motion_cmd.motion
+    # mjlab 1.6 MotionLoader exposes tracked bodies, not root_* aliases.
+    if not hasattr(self.motion, "root_quat_w"):
+      self.motion.root_pos_w = self.motion.body_pos_w[:, 0]
+      self.motion.root_quat_w = self.motion.body_quat_w[:, 0]
+      self.motion.root_lin_vel_w = self.motion.body_lin_vel_w[:, 0]
+      self.motion.root_ang_vel_w = self.motion.body_ang_vel_w[:, 0]
 
     self.replay_buffer = ReplayBuffer(
       schema=self._buffer_schema(),
@@ -293,6 +300,7 @@ class SuperMimicRunner:
 
     self._pending_norm_updates: list[tuple] = []
     self._sim_history: torch.Tensor | None = None
+    self._reward_log = RewardLog()
 
   def _seed_sim_history(self) -> None:
     """Seed the real-sim obs-history ring with the noised current sensor."""
@@ -560,6 +568,7 @@ class SuperMimicRunner:
       )
 
       actions = self.policy_learner.actor(actor_td)
+      prev_action = self.action_manager.action.clone()
 
       extra_fields = {"sim_ctx": sim_ctx}
       if self._stores_actor_obs:
@@ -571,6 +580,23 @@ class SuperMimicRunner:
         actor_td=actor_td,
         extra_fields=extra_fields,
       )
+      next_state = self._physics.full_state().to(self.device)
+      times = motion_times.clamp(max=self.motion.time_step_total - 1)
+      # Done envs have already been reset, so their returned state is not the post-step state.
+      live = ~dones.bool().view(-1)
+      if bool(live.any()):
+        command = actor_td["goal_velocity"][live]
+        self._reward_log.add(
+          reward_terms_from_state(
+            self._representation,
+            self.motion,
+            next_state[live],
+            actions[live],
+            prev_action[live],
+            times[live],
+            command,
+          )
+        )
       self._advance_sim_history(next_obs["actor"].to(self.device), dones)
       terminated = self.env.unwrapped.termination_manager.terminated
       self.logger.process_env_step(rewards, terminated, extras)
@@ -579,7 +605,13 @@ class SuperMimicRunner:
         # A failure on a step that also times out counts as the time-out.
         manager = self.env.unwrapped.termination_manager
         truncated = manager.time_outs.to(self.device, torch.bool)
-        clip_end = manager.get_term("motion_end").to(self.device, torch.bool)
+        if "motion_end" in manager.active_terms:
+          clip_end = manager.get_term("motion_end").to(self.device, torch.bool)
+        else:
+          times = self.motion_cmd.time_steps.to(self.device)
+          ends = self.motion.motion_ends
+          pos = torch.searchsorted(ends, times).clamp(max=ends.numel() - 1)
+          clip_end = ends[pos] == times
         weights = self._sampler.record(
           motion_times,
           rewards,
@@ -658,6 +690,7 @@ class SuperMimicRunner:
         total_train_time = wm_learn_time + policy_learn_time
         collect_time = elapsed_time - total_train_time
 
+        loss_dict.update(self._reward_log.flush())
         self.logger.log(
           it=log_count,
           total_it=self.cfg.max_iterations // self.cfg.log_interval,

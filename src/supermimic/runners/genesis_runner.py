@@ -51,6 +51,7 @@ from supermimic.tasks.task_spec import (
     resolve_task_specs,
 )
 from supermimic.utils.lab_math import quat_apply_inverse
+from supermimic.utils.reward_log import RewardLog, reward_terms_from_state
 
 
 class _Ratio:
@@ -254,6 +255,7 @@ class GenesisCollector:
         self._window_falls = 0
         self._window_steps = 0
         self._window_lengths: list[int] = []
+        self._reward_log = RewardLog()
         self._reset_envs(torch.arange(self.num_envs, device=device))
 
     def _load_warmstart(self, path: Path, policy: bool) -> None:
@@ -336,6 +338,17 @@ class GenesisCollector:
 
         physics.step(actions)
         nxt = physics.full_state()
+        self._reward_log.add(
+            reward_terms_from_state(
+                self._representation,
+                self.motion,
+                nxt,
+                actions,
+                self._prev_action,
+                self._motion_times.clamp(max=self.motion.time_step_total - 1),
+                velocity,
+            )
+        )
         fell = nxt[:, 2] < self.cfg.fall_z
         self._ep_len += 1
         timed_out = self._ep_len >= self._episode_steps
@@ -468,6 +481,7 @@ class GenesisCollector:
                                 "fall_rate": fall_rate,
                                 "episode_length": mean_length,
                                 "elapsed_s": elapsed,
+                                **self._reward_log.flush(),
                                 **logs,
                             }
                         )
